@@ -1,0 +1,17 @@
+import { resolverFuente } from "./_extractor.js";
+
+const provider = {
+  id: "totalsportek",
+  nombre: "TotalSportek",
+  deportes: ["Futbol", "MMA", "Motor", "Baloncesto", "NFL", "Cricket", "Rugby"],
+  origen: "https://totalsportekplus.me",
+  idiomaDefault: "EN",
+  buildSearchHurl() {
+    return "https://totalsportekplus.me/";
+  },
+  async buscar(evento) {
+    return resolverFuente(evento, this, [this.origen]);
+  },
+};
+
+export default provider;

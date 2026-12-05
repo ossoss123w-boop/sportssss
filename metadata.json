@@ -1,0 +1,6 @@
+{
+  "name": "BYMONTANA Sports",
+  "description": "Agregador deportivo en directo con señales HLS, reproductor multiproveedor y cartelera en tiempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
