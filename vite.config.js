@@ -3,7 +3,13 @@ import path from "path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { CORS_HEADERS, proxyFetch, rewriteM3u8Manifest } from "./server/proxy-core.js";
+import {
+  CORS_HEADERS,
+  EMBED_FRAME_HEADERS,
+  proxyFetch,
+  rewriteEmbedHtml,
+  rewriteM3u8Manifest,
+} from "./server/proxy-core.js";
 
 function cloudflareApiDevPlugin() {
   return {
@@ -21,6 +27,7 @@ function cloudflareApiDevPlugin() {
           const reqUrl = new URL(req.url, `http://${req.headers.host || "localhost:3000"}`);
           const targetUrl = reqUrl.searchParams.get("url");
           const referer = reqUrl.searchParams.get("ref") || "";
+          const embedMode = reqUrl.searchParams.get("embed") === "1";
 
           if (!targetUrl) {
             res.writeHead(400, {
@@ -32,13 +39,21 @@ function cloudflareApiDevPlugin() {
 
           if (reqUrl.pathname === "/api/proxy") {
             const upstream = await proxyFetch(targetUrl, referer);
-            const buf = Buffer.from(await upstream.arrayBuffer());
             const contentType =
               upstream.headers.get("content-type") || "application/octet-stream";
+            if (embedMode && /text\/html/i.test(contentType)) {
+              const html = await upstream.text();
+              const rewrittenHtml = rewriteEmbedHtml(html, upstream.url || targetUrl);
+              res.writeHead(upstream.status, {
+                ...EMBED_FRAME_HEADERS,
+                "Content-Type": contentType,
+              });
+              return res.end(rewrittenHtml);
+            }
+            const buf = Buffer.from(await upstream.arrayBuffer());
             res.writeHead(upstream.status, {
-              ...CORS_HEADERS,
+              ...EMBED_FRAME_HEADERS,
               "Content-Type": contentType,
-              "Cache-Control": "no-store",
             });
             return res.end(buf);
           }

@@ -1,4 +1,10 @@
-import { CORS_HEADERS, proxyFetch, rewriteM3u8Manifest } from "../server/proxy-core.js";
+import {
+  CORS_HEADERS,
+  EMBED_FRAME_HEADERS,
+  proxyFetch,
+  rewriteEmbedHtml,
+  rewriteM3u8Manifest,
+} from "../server/proxy-core.js";
 
 export default {
   async fetch(request, env) {
@@ -14,6 +20,7 @@ export default {
 
     const targetUrl = url.searchParams.get("url");
     const referer = url.searchParams.get("ref") || "";
+    const embedMode = url.searchParams.get("embed") === "1";
 
     if (!targetUrl) {
       return new Response(JSON.stringify({ error: "Falta parámetro ?url=" }), {
@@ -26,12 +33,22 @@ export default {
       if (url.pathname === "/api/proxy") {
         const upstream = await proxyFetch(targetUrl, referer);
         const contentType = upstream.headers.get("content-type") || "application/octet-stream";
+        if (embedMode && /text\/html/i.test(contentType)) {
+          const html = await upstream.text();
+          const rewrittenHtml = rewriteEmbedHtml(html, upstream.url || targetUrl);
+          return new Response(rewrittenHtml, {
+            status: upstream.status,
+            headers: {
+              ...EMBED_FRAME_HEADERS,
+              "Content-Type": contentType,
+            },
+          });
+        }
         return new Response(upstream.body, {
           status: upstream.status,
           headers: {
-            ...CORS_HEADERS,
+            ...EMBED_FRAME_HEADERS,
             "Content-Type": contentType,
-            "Cache-Control": "no-store",
           },
         });
       }

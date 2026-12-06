@@ -19,9 +19,11 @@ import daddylive from "./daddylive.js";
 import totalsportek from "./totalsportek.js";
 import sportlemon from "./sportlemon.js";
 import tizCycling from "./tiz-cycling.js";
+import ppvSt from "./ppv-st.js";
 import { probeHlsSource } from "./_extractor.js";
 
 export const PROVEEDORES = [
+  ppvSt,
   pelotaLibre,
   futbolLibre,
   rojadirecta,

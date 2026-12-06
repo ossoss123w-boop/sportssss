@@ -26,15 +26,19 @@ const provider = {
     "Golf",
     "MMA",
   ],
-  origen: "https://vipleague.li",
+  origen: "https://liveleagues.st",
   idiomaDefault: "EN",
   buildSearchHurl(_, evento) {
     const path = evento?.deporte ? SPORT_PATHS[evento.deporte] : "";
-    return path ? `https://vipleague.li${path}` : "https://vipleague.li/";
+    return path ? `https://liveleagues.st${path}` : "https://liveleagues.st/";
   },
   async buscar(evento) {
     const sportUrl = this.buildSearchHurl("", evento);
-    return resolverFuente(evento, this, [sportUrl, this.origen]);
+    return resolverFuente(evento, this, [
+      sportUrl,
+      this.origen,
+      "https://vipleague.li/",
+    ]);
   },
 };
 

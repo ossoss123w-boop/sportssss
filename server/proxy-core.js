@@ -54,6 +54,29 @@ export function rewriteM3u8Manifest(manifestText, baseUrl, referer, requestOrigi
     .join("\n");
 }
 
+export const EMBED_FRAME_HEADERS = {
+  ...CORS_HEADERS,
+  "Content-Security-Policy": "frame-ancestors *",
+  "Cache-Control": "no-store",
+};
+
+export function rewriteEmbedHtml(htmlText, effectiveUrl) {
+  let baseHref = "";
+  try {
+    const u = new URL(effectiveUrl);
+    baseHref = `${u.origin}${u.pathname.replace(/[^/]*$/, "")}`;
+  } catch {
+    return htmlText;
+  }
+
+  const baseTag = `<base href="${baseHref}">`;
+  if (/<base\b/i.test(htmlText)) return htmlText;
+  if (/<head\b[^>]*>/i.test(htmlText)) {
+    return htmlText.replace(/<head\b([^>]*)>/i, `<head$1>${baseTag}`);
+  }
+  return `${baseTag}${htmlText}`;
+}
+
 export async function proxyFetch(targetUrl, referer) {
   const parsed = new URL(targetUrl);
   if (!["http:", "https:"].includes(parsed.protocol)) {

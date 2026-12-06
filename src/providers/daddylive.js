@@ -1,4 +1,11 @@
-import { resolverFuente } from "./_extractor.js";
+import {
+  buildProxyUrl,
+  isCloudflareSafeUrl,
+  resolverFuente,
+  scoreStrictEventMatch,
+} from "./_extractor.js";
+
+const DADDY_ORIGINS = ["https://thedaddy.pk", "https://thedaddy.li"];
 
 const provider = {
   id: "daddylive",
@@ -15,17 +22,114 @@ const provider = {
     "Ciclismo",
     "Golf",
   ],
-  origen: "https://daddylive.app",
+  origen: "https://thedaddy.pk",
   idiomaDefault: "EN",
   buildSearchHurl() {
-    return "https://daddylive.app/channel";
+    return "https://thedaddy.pk/";
   },
   async buscar(evento) {
-    return resolverFuente(evento, this, [
-      "https://daddylive.app/",
-      "https://daddylive.app/channel",
-      "https://daddylive.li/",
-    ]);
+    const out = [];
+    const seen = new Set();
+
+    for (const origin of DADDY_ORIGINS) {
+      if (out.length > 0) break;
+      try {
+        const resp = await fetch(buildProxyUrl(`${origin}/`, origin), {
+          signal: AbortSignal.timeout(5500),
+        });
+        if (!resp.ok) continue;
+        const html = await resp.text();
+
+        // Parse <div class="schedule__event"> ... <span class="schedule__eventTitle">...</span> ... <a href="/watch.php?id=...">Channel</a>
+        const eventBlockRegex =
+          /<div\s+class="schedule__event"[\s\S]*?<span\s+class="schedule__eventTitle">([\s\S]*?)<\/span>[\s\S]*?<div\s+class="schedule__channels">([\s\S]*?)<\/div>\s*<\/div>/gi;
+
+        const matches = [];
+        let m;
+        while ((m = eventBlockRegex.exec(html)) !== null) {
+          const title = m[1].replace(/<[^>]+>/g, " ").trim();
+          const score = scoreStrictEventMatch(title, evento);
+          if (score > 0) {
+            matches.push({ title, channelsHtml: m[2], score });
+          }
+        }
+
+        matches.sort((a, b) => b.score - a.score);
+        if (matches.length === 0) continue;
+
+        const channels = [];
+        const linkRegex =
+          /<a[^>]+href\s*=\s*["']([^"']*watch\.php\?id=\d+[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+        for (const block of matches.slice(0, 2)) {
+          let lm;
+          while ((lm = linkRegex.exec(block.channelsHtml)) !== null) {
+            const href = new URL(lm[1], origin).toString();
+            const label = lm[2].replace(/<[^>]+>/g, " ").trim() || "DaddyLive HD";
+            const idMatch = href.match(/[?&]id=(\d+)/);
+            if (idMatch) {
+              channels.push({ id: idMatch[1], watchUrl: href, label });
+            }
+          }
+        }
+
+        const resolved = await Promise.allSettled(
+          channels.slice(0, 4).map(async (ch) => {
+            try {
+              const wResp = await fetch(buildProxyUrl(ch.watchUrl, `${origin}/`), {
+                signal: AbortSignal.timeout(4500),
+              });
+              if (wResp.ok) {
+                const wHtml = await wResp.text();
+                const ifrMatch = wHtml.match(
+                  /<iframe[^>]+src\s*=\s*["'](https?:\/\/[^"']+)["']/i
+                );
+                if (ifrMatch && isCloudflareSafeUrl(ifrMatch[1])) {
+                  return {
+                    canal: ch.label,
+                    url: ifrMatch[1],
+                    referer: `${origin}/`,
+                  };
+                }
+              }
+            } catch {
+              // fallback to stream-XX.php below
+            }
+            return {
+              canal: ch.label,
+              url: `${origin}/stream/stream-${ch.id}.php`,
+              referer: `${origin}/`,
+            };
+          })
+        );
+
+        for (const r of resolved) {
+          if (r.status !== "fulfilled" || !r.value?.url) continue;
+          const item = r.value;
+          if (!seen.has(item.url)) {
+            seen.add(item.url);
+            out.push({
+              proveedorId: this.id,
+              proveedor: this.nombre,
+              canal: item.canal,
+              tipo: "iframe",
+              url: item.url,
+              rawUrl: item.url,
+              referer: item.referer,
+              calidad: "1080p",
+              idioma: "EN",
+              exacto: true,
+              verificado: true,
+            });
+          }
+        }
+      } catch {
+        // try next mirror
+      }
+    }
+
+    if (out.length > 0) return out.slice(0, 6);
+
+    return resolverFuente(evento, this, ["https://thedaddy.pk/"]);
   },
 };
 

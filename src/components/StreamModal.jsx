@@ -58,6 +58,9 @@ export default function StreamModal({
   const [reproduciendoConfirmado, setReproduciendoConfirmado] = useState(false);
   const [silenciado, setSilenciado] = useState(false);
   const [fallidos, setFallidos] = useState(() => new Set());
+  const [nivelesCalidad, setNivelesCalidad] = useState([]);
+  const [nivelCalidad, setNivelCalidad] = useState(-1);
+  const [usarProxyEmbed, setUsarProxyEmbed] = useState(false);
 
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
@@ -78,6 +81,9 @@ export default function StreamModal({
     setReproduciendo(true);
     setReproduciendoConfirmado(false);
     setFallidos(new Set());
+    setNivelesCalidad([]);
+    setNivelCalidad(-1);
+    setUsarProxyEmbed(false);
     limpiarWatchdog();
   }, [evento?.id, limpiarWatchdog]);
 
@@ -166,6 +172,9 @@ export default function StreamModal({
     }
     setHlsError("");
     setReproduciendoConfirmado(false);
+    setNivelesCalidad([]);
+    setNivelCalidad(-1);
+    setUsarProxyEmbed(false);
 
     if (!evento || !fuenteActiva || !esReproductorHtml5) {
       return undefined;
@@ -219,6 +228,8 @@ export default function StreamModal({
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
+        maxBufferLength: 30,
+        backBufferLength: 30,
         manifestLoadingTimeOut: 4500,
         manifestLoadingMaxRetry: 1,
         levelLoadingTimeOut: 4500,
@@ -232,8 +243,27 @@ export default function StreamModal({
       hls.loadSource(streamUrl);
       hls.attachMedia(video);
 
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
         if (cancelado) return;
+        const parsedLevels = Array.isArray(data?.levels)
+          ? data.levels.map((lvl, idx) => ({
+              index: idx,
+              height: lvl.height || 0,
+              label: lvl.height
+                ? `${lvl.height}p`
+                : lvl.bitrate
+                ? `${Math.round(lvl.bitrate / 1000)} kbps`
+                : `Calidad ${idx + 1}`,
+            }))
+          : [];
+        setNivelesCalidad(parsedLevels);
+        if (parsedLevels.length > 1) {
+          const topIdx = parsedLevels.length - 1;
+          hls.currentLevel = topIdx;
+          setNivelCalidad(topIdx);
+        } else {
+          setNivelCalidad(-1);
+        }
         video.play().catch(() => {});
       });
 
@@ -536,13 +566,22 @@ export default function StreamModal({
                 </>
               ) : (
                 <iframe
-                  key={fuenteActiva.url}
-                  src={fuenteActiva.url}
+                  key={`${fuenteActiva.url}-${usarProxyEmbed ? "proxy" : "direct"}`}
+                  src={
+                    usarProxyEmbed
+                      ? `/api/proxy?url=${encodeURIComponent(
+                          fuenteActiva.rawUrl || fuenteActiva.url
+                        )}&ref=${encodeURIComponent(
+                          fuenteActiva.referer || ""
+                        )}&embed=1`
+                      : fuenteActiva.url
+                  }
                   title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
                   className="h-full w-full border-0 bg-black"
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-popups allow-popups-to-escape-sandbox"
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                   allowFullScreen
-                  referrerPolicy="origin-when-cross-origin"
+                  referrerPolicy="no-referrer"
                 />
               )
             ) : (
@@ -637,6 +676,27 @@ export default function StreamModal({
                 <div className="flex flex-wrap items-center gap-2">
                   {esReproductorHtml5 && (
                     <>
+                      {nivelesCalidad.length > 0 && (
+                        <select
+                          aria-label="Seleccionar calidad de vídeo"
+                          value={nivelCalidad}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setNivelCalidad(val);
+                            if (hlsRef.current) {
+                              hlsRef.current.currentLevel = val;
+                            }
+                          }}
+                          className="cursor-pointer rounded-lg border border-white/15 bg-[#141A24] px-2.5 py-1.5 text-xs font-semibold text-white tabular-nums outline-none hover:border-white/30"
+                        >
+                          <option value={-1}>Auto</option>
+                          {[...nivelesCalidad].reverse().map((lvl) => (
+                            <option key={lvl.index} value={lvl.index}>
+                              {lvl.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
                         onClick={togglePlayPause}
@@ -687,6 +747,19 @@ export default function StreamModal({
                       </button>
                     </>
                   )}
+                  {!esReproductorHtml5 && (
+                    <button
+                      type="button"
+                      onClick={() => setUsarProxyEmbed((v) => !v)}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                        usarProxyEmbed
+                          ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-300"
+                          : "border-white/10 bg-[#141A24] text-zinc-200 hover:border-white/25 hover:text-white"
+                      }`}
+                    >
+                      {usarProxyEmbed ? "Proxy anti-bloqueo activo" : "Desbloquear con Proxy"}
+                    </button>
+                  )}
                   {fuentesFiltradas.length > 1 && (
                     <button
                       type="button"
@@ -715,7 +788,7 @@ export default function StreamModal({
 
               {!esReproductorHtml5 && (
                 <p className="rounded-lg border border-white/8 bg-[#10151E] px-3 py-2 text-xs text-zinc-400">
-                  Mostrando embed exacto del partido. Si el reproductor externo queda en negro en Preview, pulsa «Siguiente servidor» o «Abrir fuente original».
+                  Mostrando embed exacto protegido contra redirecciones. Si el reproductor externo queda en blanco, prueba «Desbloquear con Proxy», «Siguiente servidor» o «Abrir fuente original».
                 </p>
               )}
             </div>
