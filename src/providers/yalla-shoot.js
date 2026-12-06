@@ -42,7 +42,7 @@ const provider = {
 
         const resolved = await Promise.allSettled(
           matchedLinks.slice(0, 3).map((item) =>
-            unwrapUrlToHls(item.href, scheduleUrl, this, item.label, "1080p", true)
+            unwrapUrlToHls(item.href, scheduleUrl, this, item.label, "720p", true)
           )
         );
         for (const r of resolved) {

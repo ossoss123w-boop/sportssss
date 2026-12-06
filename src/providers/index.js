@@ -89,21 +89,48 @@ export function porDeporte(deporte) {
   );
 }
 
-function rankFuente(src) {
-  const isMedia = src.tipo === "hls" || src.tipo === "html5";
-  if (isMedia && src.verificado) return 0;
-  if (src.tipo === "iframe") return 1;
-  if (isMedia) return 2;
-  return 3;
+function esFuente1080Real(src) {
+  if ((src.maxHeight || 0) >= 1080) return true;
+  const c = String(src.calidad || "").toUpperCase();
+  return c === "4K" || c === "2160P" || c === "1080P" || c === "FHD";
 }
 
-function rankCalidad(calidad = "HD") {
-  const c = String(calidad).toUpperCase();
-  if (c === "4K" || c === "2160P") return 0;
-  if (c === "1080P" || c === "FHD") return 1;
-  if (c === "720P") return 2;
-  if (c === "HD") return 3;
-  return 4;
+function rankFuente(src) {
+  const isMedia = src.tipo === "hls" || src.tipo === "html5";
+  const is1080 = esFuente1080Real(src);
+  if (isMedia && src.verificado && is1080) return 0;
+  if (isMedia && src.verificado) return 1;
+  if (src.tipo === "iframe" && is1080) return 2;
+  if (src.tipo === "iframe") return 3;
+  if (isMedia && is1080) return 4;
+  if (isMedia) return 5;
+  return 6;
+}
+
+function rankCalidad(src) {
+  const h = Number(src.maxHeight || 0);
+  if (h >= 2160) return 0;
+  if (h >= 1080) return 1;
+  const c = String(src.calidad || "720p").toUpperCase();
+  if (c === "4K" || c === "2160P") return 2;
+  if (c === "1080P" || c === "FHD") return 3;
+  if (h >= 720 || c === "720P") return 4;
+  if (c === "HD") return 5;
+  return 6;
+}
+
+function rankProveedor1080(proveedorId = "") {
+  if (proveedorId === "daddylive") return 0;
+  if (proveedorId === "ppv-st") return 1;
+  if (
+    proveedorId === "yalla-shoot" ||
+    proveedorId === "kooralive" ||
+    proveedorId === "kora4live" ||
+    proveedorId === "bein-match"
+  ) {
+    return 2;
+  }
+  return 3;
 }
 
 export async function buscarFuentesEvento(evento) {
@@ -126,11 +153,11 @@ export async function buscarFuentesEvento(evento) {
     }
   }
 
-  // Probe top HLS candidates via /api/hls so verified HTML5 streams rank first
-  // and Cloudflare-blocked HLS streams don't spin ahead of exact-match embeds
+  // Probe up to 24 HLS candidates via /api/hls to read real #EXT-X-STREAM-INF RESOLUTION=WxH
+  // so 1920x1080 verified streams rank strictly above 720p fallback streams
   const hlsIndices = [];
   fuentes.forEach((f, idx) => {
-    if (f.tipo === "hls" && hlsIndices.length < 12) {
+    if (f.tipo === "hls" && hlsIndices.length < 24) {
       hlsIndices.push(idx);
     }
   });
@@ -149,7 +176,9 @@ export async function buscarFuentesEvento(evento) {
   fuentes.sort((a, b) => {
     const tierDiff = rankFuente(a) - rankFuente(b);
     if (tierDiff !== 0) return tierDiff;
-    return rankCalidad(a.calidad) - rankCalidad(b.calidad);
+    const calDiff = rankCalidad(a) - rankCalidad(b);
+    if (calDiff !== 0) return calDiff;
+    return rankProveedor1080(a.proveedorId) - rankProveedor1080(b.proveedorId);
   });
 
   return fuentes;

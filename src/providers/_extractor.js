@@ -174,12 +174,12 @@ function isLikelyPlayerUrl(urlStr) {
 }
 
 export function detectQuality(contextText) {
-  if (/\b(4k|2160p|uhd)\b/i.test(contextText)) return "4K";
-  if (/\b(1080p|fhd|full\s*hd)\b/i.test(contextText)) return "1080p";
-  if (/\b(720p)\b/i.test(contextText)) return "720p";
-  if (/\b(hd|ftlly|publicvm|albaplayer)\b/i.test(contextText)) return "1080p";
-  if (/\b(480p|sd)\b/i.test(contextText)) return "SD";
-  return "HD";
+  if (/\b(4k|2160p|uhd|3840x2160)\b/i.test(contextText)) return "4K";
+  if (/\b(1080p|fhd|full\s*hd|1920x1080)\b/i.test(contextText)) return "1080p";
+  if (/\b(720p|1280x720)\b/i.test(contextText)) return "720p";
+  if (/\b(hd|ftlly|publicvm|albaplayer)\b/i.test(contextText)) return "720p";
+  if (/\b(540p|480p|360p|sd)\b/i.test(contextText)) return "SD";
+  return "720p";
 }
 
 function detectLanguage(contextText, defaultLang = "EN") {
@@ -248,12 +248,12 @@ export function extractEmbedSourcesFromHtml(
   const m3u8Regex = /["'](https?:\/\/[^"'\s<>]+\.m3u8(?:\?[^"'\s<>]*)?)["']/gi;
   let match;
   while ((match = m3u8Regex.exec(html)) !== null) {
-    pushCandidate(match[1], "m3u8 1080p", "hls");
+    pushCandidate(match[1], "m3u8", "hls");
   }
 
   const videoFileRegex = /["'](https?:\/\/[^"'\s<>]+\.(?:mp4|webm)(?:\?[^"'\s<>]*)?)["']/gi;
   while ((match = videoFileRegex.exec(html)) !== null) {
-    pushCandidate(match[1], "html5 1080p", "html5");
+    pushCandidate(match[1], "html5", "html5");
   }
 
   // Decode atob('...') embedded iframe/stream URLs (e.g. footunder.online/nplayer)
@@ -402,7 +402,7 @@ export async function unwrapUrlToHls(
   referer,
   providerMeta,
   canalLabel = "",
-  calidadHint = "1080p",
+  calidadHint = "720p",
   exacto = true
 ) {
   const results = [];
@@ -473,9 +473,45 @@ export async function unwrapUrlToHls(
   return results;
 }
 
+function parseMasterManifestVariants(manifest) {
+  const rawLines = manifest.split(/\r?\n/).map((l) => l.trim());
+  const variants = [];
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i];
+    if (!/^#EXT-X-STREAM-INF:/i.test(line)) continue;
+    const resMatch = line.match(/RESOLUTION=(\d+)x(\d+)/i);
+    const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+    const width = resMatch ? Number(resMatch[1]) : 0;
+    const height = resMatch ? Number(resMatch[2]) : 0;
+    const bandwidth = bwMatch ? Number(bwMatch[1]) : 0;
+    let uri = "";
+    for (let j = i + 1; j < rawLines.length; j += 1) {
+      if (rawLines[j] && !rawLines[j].startsWith("#")) {
+        uri = rawLines[j];
+        break;
+      }
+    }
+    if (uri) {
+      variants.push({ width, height, bandwidth, uri });
+    }
+  }
+  variants.sort((a, b) => (b.height - a.height) || (b.bandwidth - a.bandwidth));
+  return variants;
+}
+
+function qualityFromResolution(maxWidth, maxHeight, fallback = "720p") {
+  if (maxHeight >= 2160 || maxWidth >= 3840) return "4K";
+  if (maxHeight >= 1080 || maxWidth >= 1920) return "1080p";
+  if (maxHeight >= 720 || maxWidth >= 1280) return "720p";
+  if (maxHeight >= 480) return "480p";
+  if (maxHeight > 0) return "SD";
+  return fallback;
+}
+
 /**
  * Fast pre-flight verification through the actual /api/hls + /api/proxy path.
- * Catches Cloudflare Worker 403/502/IP-blocked manifests and unreachable segments in <=3.5s.
+ * Parses real #EXT-X-STREAM-INF RESOLUTION=WxH (e.g. 1920x1080 vs 1280x720)
+ * and verifies the highest-resolution variant segment in <=3.5s.
  */
 export async function probeHlsSource(source) {
   if (!source || source.tipo !== "hls") return source;
@@ -485,6 +521,18 @@ export async function probeHlsSource(source) {
     const manifest = await resp.text();
     if (!manifest.includes("#EXTM3U")) return { ...source, verificado: false };
 
+    const variants = parseMasterManifestVariants(manifest);
+    const bestVariant = variants[0] || null;
+    const maxWidth = bestVariant?.width || 0;
+    const maxHeight = bestVariant?.height || 0;
+    const resolucionExacta =
+      maxWidth > 0 && maxHeight > 0 ? `${maxWidth}x${maxHeight}` : "";
+    const realQuality = qualityFromResolution(
+      maxWidth,
+      maxHeight,
+      source.calidad || "720p"
+    );
+
     const lines = manifest
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -492,12 +540,28 @@ export async function probeHlsSource(source) {
 
     if (lines.length === 0) return { ...source, verificado: false };
 
-    const firstUri = lines[0];
+    const firstUri = bestVariant?.uri || lines[0];
     if (firstUri.startsWith("/api/hls")) {
       const varResp = await fetch(firstUri, { signal: AbortSignal.timeout(3500) });
-      if (!varResp.ok) return { ...source, verificado: false };
+      if (!varResp.ok) {
+        return {
+          ...source,
+          calidad: realQuality,
+          maxHeight,
+          resolucionExacta,
+          verificado: false,
+        };
+      }
       const varText = await varResp.text();
-      if (!varText.includes("#EXTM3U")) return { ...source, verificado: false };
+      if (!varText.includes("#EXTM3U")) {
+        return {
+          ...source,
+          calidad: realQuality,
+          maxHeight,
+          resolucionExacta,
+          verificado: false,
+        };
+      }
       const segLine = varText
         .split(/\r?\n/)
         .map((l) => l.trim())
@@ -509,13 +573,31 @@ export async function probeHlsSource(source) {
           const segResp = await fetch(segLine, { signal: ctrl.signal });
           clearTimeout(timer);
           ctrl.abort();
-          return { ...source, verificado: segResp.ok };
+          return {
+            ...source,
+            calidad: realQuality,
+            maxHeight,
+            resolucionExacta,
+            verificado: segResp.ok,
+          };
         } catch {
           clearTimeout(timer);
-          return { ...source, verificado: false };
+          return {
+            ...source,
+            calidad: realQuality,
+            maxHeight,
+            resolucionExacta,
+            verificado: false,
+          };
         }
       }
-      return { ...source, verificado: true };
+      return {
+        ...source,
+        calidad: realQuality,
+        maxHeight,
+        resolucionExacta,
+        verificado: true,
+      };
     }
 
     if (firstUri.startsWith("/api/proxy")) {
@@ -525,14 +607,32 @@ export async function probeHlsSource(source) {
         const segResp = await fetch(firstUri, { signal: ctrl.signal });
         clearTimeout(timer);
         ctrl.abort();
-        return { ...source, verificado: segResp.ok };
+        return {
+          ...source,
+          calidad: realQuality,
+          maxHeight,
+          resolucionExacta,
+          verificado: segResp.ok,
+        };
       } catch {
         clearTimeout(timer);
-        return { ...source, verificado: false };
+        return {
+          ...source,
+          calidad: realQuality,
+          maxHeight,
+          resolucionExacta,
+          verificado: false,
+        };
       }
     }
 
-    return { ...source, verificado: true };
+    return {
+      ...source,
+      calidad: realQuality,
+      maxHeight,
+      resolucionExacta,
+      verificado: true,
+    };
   } catch {
     return { ...source, verificado: false };
   }
@@ -571,7 +671,7 @@ export async function resolverFuente(evento, providerMeta, searchUrls) {
           pageUrl,
           providerMeta,
           providerMeta.nombre,
-          "1080p",
+          "720p",
           true
         );
         for (const s of unwrapped) {

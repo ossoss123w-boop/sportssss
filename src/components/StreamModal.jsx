@@ -77,6 +77,7 @@ export default function StreamModal({
   const [nivelesCalidad, setNivelesCalidad] = useState([]);
   const [nivelCalidad, setNivelCalidad] = useState(-1);
   const [usarProxyEmbed, setUsarProxyEmbed] = useState(false);
+  const [resolucionEnVivo, setResolucionEnVivo] = useState("");
 
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
@@ -100,6 +101,7 @@ export default function StreamModal({
     setNivelesCalidad([]);
     setNivelCalidad(-1);
     setUsarProxyEmbed(false);
+    setResolucionEnVivo("");
     limpiarWatchdog();
   }, [evento?.id, limpiarWatchdog]);
 
@@ -191,6 +193,7 @@ export default function StreamModal({
     setNivelesCalidad([]);
     setNivelCalidad(-1);
     setUsarProxyEmbed(false);
+    setResolucionEnVivo("");
 
     if (!evento || !fuenteActiva || !esReproductorHtml5) {
       return undefined;
@@ -216,8 +219,15 @@ export default function StreamModal({
       setAutoSkipAviso("");
     };
 
+    const actualizarResolucionVideo = () => {
+      if (cancelado || !video.videoWidth || !video.videoHeight) return;
+      setResolucionEnVivo(`${video.videoWidth}x${video.videoHeight}`);
+    };
+
     video.addEventListener("playing", marcarReproduciendo);
     video.addEventListener("loadeddata", marcarReproduciendo);
+    video.addEventListener("loadedmetadata", actualizarResolucionVideo);
+    video.addEventListener("resize", actualizarResolucionVideo);
 
     if (fuenteActiva.tipo === "html5") {
       video.src = fuenteActiva.url;
@@ -233,6 +243,8 @@ export default function StreamModal({
         limpiarWatchdog();
         video.removeEventListener("playing", marcarReproduciendo);
         video.removeEventListener("loadeddata", marcarReproduciendo);
+        video.removeEventListener("loadedmetadata", actualizarResolucionVideo);
+        video.removeEventListener("resize", actualizarResolucionVideo);
         video.removeEventListener("error", onError);
         video.removeAttribute("src");
       };
@@ -262,25 +274,47 @@ export default function StreamModal({
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
         if (cancelado) return;
         const parsedLevels = Array.isArray(data?.levels)
-          ? data.levels.map((lvl, idx) => ({
-              index: idx,
-              height: lvl.height || 0,
-              label: lvl.height
-                ? `${lvl.height}p`
-                : lvl.bitrate
-                ? `${Math.round(lvl.bitrate / 1000)} kbps`
-                : `Calidad ${idx + 1}`,
-            }))
+          ? data.levels
+              .map((lvl, idx) => ({
+                index: idx,
+                width: lvl.width || 0,
+                height: lvl.height || 0,
+                bitrate: lvl.bitrate || 0,
+                label: lvl.height
+                  ? `${lvl.height}p`
+                  : lvl.bitrate
+                  ? `${Math.round(lvl.bitrate / 1000)} kbps`
+                  : `Calidad ${idx + 1}`,
+              }))
+              .sort(
+                (a, b) =>
+                  b.height - a.height || b.bitrate - a.bitrate
+              )
           : [];
         setNivelesCalidad(parsedLevels);
-        if (parsedLevels.length > 1) {
-          const topIdx = parsedLevels.length - 1;
-          hls.currentLevel = topIdx;
-          setNivelCalidad(topIdx);
+        if (parsedLevels.length > 0) {
+          const topLevel = parsedLevels[0];
+          if (parsedLevels.length > 1) {
+            hls.currentLevel = topLevel.index;
+            setNivelCalidad(topLevel.index);
+          } else {
+            setNivelCalidad(-1);
+          }
+          if (topLevel.width > 0 && topLevel.height > 0) {
+            setResolucionEnVivo(`${topLevel.width}x${topLevel.height}`);
+          }
         } else {
           setNivelCalidad(-1);
         }
         video.play().catch(() => {});
+      });
+
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
+        if (cancelado) return;
+        const lvl = hls.levels?.[data?.level];
+        if (lvl?.width && lvl?.height) {
+          setResolucionEnVivo(`${lvl.width}x${lvl.height}`);
+        }
       });
 
       hls.on(Hls.Events.ERROR, (_, data) => {
@@ -300,6 +334,8 @@ export default function StreamModal({
         limpiarWatchdog();
         video.removeEventListener("playing", marcarReproduciendo);
         video.removeEventListener("loadeddata", marcarReproduciendo);
+        video.removeEventListener("loadedmetadata", actualizarResolucionVideo);
+        video.removeEventListener("resize", actualizarResolucionVideo);
         hls.destroy();
         hlsRef.current = null;
       };
@@ -677,7 +713,17 @@ export default function StreamModal({
                     ·
                   </span>
                   <span className="font-mono font-bold text-white tabular-nums">
-                    {fuenteActiva.calidad || "1080p"}
+                    {resolucionEnVivo
+                      ? `${
+                          Number(resolucionEnVivo.split("x")[1] || 0) >= 1080
+                            ? "1080p"
+                            : Number(resolucionEnVivo.split("x")[1] || 0) >= 720
+                            ? "720p"
+                            : fuenteActiva.calidad || "HD"
+                        } (${resolucionEnVivo})`
+                      : fuenteActiva.resolucionExacta
+                      ? `${fuenteActiva.calidad} (${fuenteActiva.resolucionExacta})`
+                      : fuenteActiva.calidad || "720p"}
                   </span>
                   <span aria-hidden="true" className="text-zinc-600">
                     ·
@@ -702,7 +748,7 @@ export default function StreamModal({
                           className="cursor-pointer rounded-lg border border-white/15 bg-[#141A24] px-2.5 py-1.5 text-xs font-semibold text-white tabular-nums outline-none hover:border-white/30"
                         >
                           <option value={-1}>Auto</option>
-                          {[...nivelesCalidad].reverse().map((lvl) => (
+                          {nivelesCalidad.map((lvl) => (
                             <option key={lvl.index} value={lvl.index}>
                               {lvl.label}
                             </option>
@@ -867,7 +913,7 @@ export default function StreamModal({
                               : "text-zinc-400"
                           }`}
                         >
-                          {estadoLabel} · {src.calidad || "1080p"} ·{" "}
+                          {estadoLabel} · {src.resolucionExacta || src.calidad || "720p"} ·{" "}
                           {normalizarIdioma(src.idioma)} · {src.proveedor}
                         </p>
                       </div>

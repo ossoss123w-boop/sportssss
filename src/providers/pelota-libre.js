@@ -1,5 +1,6 @@
 import {
   buildProxyUrl,
+  detectQuality,
   scoreStrictEventMatch,
   unwrapUrlToHls,
 } from "./_extractor.js";
@@ -69,7 +70,7 @@ const provider = {
 
       const resolved = await Promise.allSettled(
         deduped.slice(0, 6).map((p) =>
-          unwrapUrlToHls(p.url, this.origen, this, p.canal, "1080p", true)
+          unwrapUrlToHls(p.url, this.origen, this, p.canal, detectQuality(p.canal), true)
         )
       );
 
