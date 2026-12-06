@@ -1,11 +1,15 @@
+import pelotaLibre from "./pelota-libre.js";
 import futbolLibre from "./futbol-libre.js";
-import kooralive from "./kooralive.js";
-import yallaShoot from "./yalla-shoot.js";
-import kora4live from "./kora4live.js";
-import beinMatch from "./bein-match.js";
+import teledeporteHd from "./teledeporte-hd.js";
 import rojadirecta from "./rojadirecta.js";
 import pirlotv from "./pirlotv.js";
 import tarjetarojatv from "./tarjetarojatv.js";
+import beinArabiaHd from "./bein-arabia-hd.js";
+import arryadiaMaroc from "./arryadia-maroc.js";
+import yallaShoot from "./yalla-shoot.js";
+import kooralive from "./kooralive.js";
+import kora4live from "./kora4live.js";
+import beinMatch from "./bein-match.js";
 import fawanews from "./fawanews.js";
 import sportsurge from "./sportsurge.js";
 import streameast from "./streameast.js";
@@ -20,14 +24,18 @@ import sportlemon from "./sportlemon.js";
 import tizCycling from "./tiz-cycling.js";
 
 export const PROVEEDORES = [
+  pelotaLibre,
   futbolLibre,
-  kooralive,
-  yallaShoot,
-  kora4live,
-  beinMatch,
+  teledeporteHd,
   rojadirecta,
   pirlotv,
   tarjetarojatv,
+  beinArabiaHd,
+  arryadiaMaroc,
+  yallaShoot,
+  kooralive,
+  kora4live,
+  beinMatch,
   fawanews,
   sportsurge,
   streameast,
@@ -84,6 +92,21 @@ export function porDeporte(deporte) {
   );
 }
 
+function rankTipo(tipo) {
+  if (tipo === "hls") return 0;
+  if (tipo === "html5") return 1;
+  return 2;
+}
+
+function rankCalidad(calidad = "HD") {
+  const c = String(calidad).toUpperCase();
+  if (c === "4K" || c === "2160P") return 0;
+  if (c === "1080P" || c === "FHD") return 1;
+  if (c === "720P") return 2;
+  if (c === "HD") return 3;
+  return 4;
+}
+
 export async function buscarFuentesEvento(evento) {
   const candidatos = porDeporte(evento.deporte);
   const resultados = await Promise.allSettled(
@@ -96,15 +119,19 @@ export async function buscarFuentesEvento(evento) {
   for (const res of resultados) {
     if (res.status !== "fulfilled" || !Array.isArray(res.value)) continue;
     for (const f of res.value) {
-      if (!vistas.has(f.url)) {
-        vistas.add(f.url);
+      const clave = f.rawUrl || f.url;
+      if (!vistas.has(clave)) {
+        vistas.add(clave);
         fuentes.push(f);
       }
     }
   }
 
-  const rank = (tipo) => (tipo === "hls" ? 0 : tipo === "html5" ? 1 : 2);
-  fuentes.sort((a, b) => rank(a.tipo) - rank(b.tipo));
+  fuentes.sort((a, b) => {
+    const tipoDiff = rankTipo(a.tipo) - rankTipo(b.tipo);
+    if (tipoDiff !== 0) return tipoDiff;
+    return rankCalidad(a.calidad) - rankCalidad(b.calidad);
+  });
 
   return fuentes;
 }

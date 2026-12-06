@@ -2,18 +2,20 @@ import { resolverFuente } from "./_extractor.js";
 
 const provider = {
   id: "pirlotv",
-  nombre: "Pirlo TV",
+  nombre: "Pirlo TV HD (ES)",
   deportes: ["Futbol", "Motor", "Baloncesto", "Tenis"],
-  origen: "https://pirlotv.com.im",
+  origen: "https://pirlo.store",
   idiomaDefault: "ES",
   buildSearchHurl() {
-    return "https://pirlotv.com.im/";
+    return "https://pirlo.store/";
   },
   async buscar(evento) {
     return resolverFuente(evento, this, [
-      this.origen,
-      "https://pirlotv.com.im/deportes",
-      "https://pirlotv.com.im/en-vivo/espn-1",
+      "https://pirlo.store/",
+      "https://pelotalibretv.nl/",
+      "https://pirlo.store/en-vivo/espn-1",
+      "https://pirlo.store/en-vivo/fox-sports-1",
+      "https://pelotalibretv.nl/en-vivo/tudn-mx",
     ]);
   },
 };

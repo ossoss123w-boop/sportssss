@@ -1,16 +1,83 @@
-import { resolverFuente } from "./_extractor.js";
+import {
+  buildProxyUrl,
+  scoreTextAgainstEvent,
+  unwrapUrlToHls,
+} from "./_extractor.js";
+
+const TARJETA_API = "https://www.tarjetarojatv.uk/agendarojatx.json";
+
+function decodeTarjetaEmbed(embedIframe = "") {
+  const m = String(embedIframe).match(/[?&]r=([^&]+)/);
+  if (m) {
+    try {
+      const url = atob(decodeURIComponent(m[1]));
+      if (url.startsWith("http")) return url;
+    } catch {
+      // ignore invalid base64
+    }
+  }
+  return embedIframe.startsWith("http") ? embedIframe : null;
+}
 
 const provider = {
   id: "tarjetarojatv",
-  nombre: "Tarjeta Roja TV",
-  deportes: ["Futbol"],
-  origen: "https://tarjetarojatv.xyz",
+  nombre: "Tarjeta Roja HD (ES)",
+  deportes: ["Futbol", "Baloncesto", "Tenis", "Motor"],
+  origen: "https://www.tarjetarojatv.uk",
   idiomaDefault: "ES",
   buildSearchHurl() {
-    return "https://tarjetarojatv.xyz/";
+    return "https://www.tarjetarojatv.uk/";
   },
   async buscar(evento) {
-    return resolverFuente(evento, this, [this.origen]);
+    try {
+      const resp = await fetch(buildProxyUrl(TARJETA_API, this.origen));
+      if (!resp.ok) return [];
+      const json = await resp.json();
+      const items = Array.isArray(json?.data) ? json.data : [];
+      if (items.length === 0) return [];
+
+      const ranked = items
+        .map((item) => {
+          const attr = item?.attributes || {};
+          const desc = `${attr.diary_description || ""} ${attr.home_team || ""} ${attr.away_team || ""}`;
+          return { item, score: scoreTextAgainstEvent(desc, evento) };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score);
+
+      const picks = ranked
+        .slice(0, 2)
+        .flatMap((entry) => {
+          const embeds = entry.item?.attributes?.embeds?.data || [];
+          return embeds.map((emb) => ({
+            canal: emb?.attributes?.embed_name || "Tarjeta Roja HD",
+            idioma: String(emb?.idioma || "es").toUpperCase() === "ES" ? "ES" : "EN",
+            url: decodeTarjetaEmbed(emb?.attributes?.embed_iframe || ""),
+          }));
+        })
+        .filter((x) => x.url);
+
+      const resolved = await Promise.allSettled(
+        picks.slice(0, 5).map((p) =>
+          unwrapUrlToHls(p.url, this.origen, this, p.canal, "1080p")
+        )
+      );
+
+      const out = [];
+      const seen = new Set();
+      for (const r of resolved) {
+        if (r.status !== "fulfilled") continue;
+        for (const s of r.value) {
+          if (!seen.has(s.rawUrl)) {
+            seen.add(s.rawUrl);
+            out.push({ ...s, idioma: "ES" });
+          }
+        }
+      }
+      return out.slice(0, 8);
+    } catch {
+      return [];
+    }
   },
 };
 

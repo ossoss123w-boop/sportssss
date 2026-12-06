@@ -479,7 +479,9 @@ export default function StreamModal({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
                   <span className="font-semibold text-white">
-                    {fuenteActiva.proveedor}
+                    {fuenteActiva.canal && fuenteActiva.canal !== fuenteActiva.proveedor
+                      ? `${fuenteActiva.canal} · ${fuenteActiva.proveedor}`
+                      : fuenteActiva.proveedor}
                   </span>
                   <span aria-hidden="true" className="text-zinc-600">
                     ·
@@ -490,7 +492,9 @@ export default function StreamModal({
                   <span aria-hidden="true" className="text-zinc-600">
                     ·
                   </span>
-                  <span>{fuenteActiva.calidad || "HD"}</span>
+                  <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white">
+                    {fuenteActiva.calidad || "1080p"}
+                  </span>
                   <span aria-hidden="true" className="text-zinc-600">
                     ·
                   </span>
@@ -601,6 +605,10 @@ export default function StreamModal({
                 {fuentesFiltradas.map((src, idx) => {
                   const activa = idx === indiceActivo;
                   const isHtml5 = src.tipo === "hls" || src.tipo === "html5";
+                  const labelPrincipal =
+                    src.canal && src.canal !== src.proveedor
+                      ? src.canal
+                      : src.proveedor;
                   return (
                     <button
                       key={`${src.proveedorId}-${src.url}-${idx}`}
@@ -614,15 +622,15 @@ export default function StreamModal({
                     >
                       <div className="min-w-0">
                         <p className="truncate text-xs font-bold">
-                          {src.proveedor}
+                          {labelPrincipal}
                         </p>
                         <p
-                          className={`mt-0.5 text-[11px] ${
+                          className={`mt-0.5 truncate text-[11px] ${
                             activa ? "text-zinc-700" : "text-zinc-400"
                           }`}
                         >
-                          {isHtml5 ? "HTML5" : "IFRAME"} · {src.calidad || "HD"} ·{" "}
-                          {normalizarIdioma(src.idioma)}
+                          {isHtml5 ? "HTML5" : "IFRAME"} · {src.calidad || "1080p"} ·{" "}
+                          {normalizarIdioma(src.idioma)} · {src.proveedor}
                         </p>
                       </div>
                       <span
@@ -634,7 +642,9 @@ export default function StreamModal({
                             : "text-amber-400"
                         }`}
                       >
-                        S{idx + 1}
+                        {src.calidad === "1080p" || src.calidad === "4K"
+                          ? `${src.calidad}`
+                          : `S${idx + 1}`}
                       </span>
                     </button>
                   );
