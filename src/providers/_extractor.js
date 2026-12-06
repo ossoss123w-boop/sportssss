@@ -1,5 +1,5 @@
 const PLAYER_URL_HINT =
-  /(embed|player|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|pinkshooters|yalla-max)/i;
+  /(embed|player|playstream|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max)/i;
 
 const NOISE_URL_HINT =
   /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org)/i;
@@ -256,16 +256,31 @@ export function extractEmbedSourcesFromHtml(
     pushCandidate(match[1], "html5", "html5");
   }
 
-  // Decode atob('...') embedded iframe/stream URLs (e.g. footunder.online/nplayer)
-  const atobRegex = /atob\(\s*["']([A-Za-z0-9+/=]{12,})["']\s*\)/gi;
+  // Decode literal atob('...') and variable-assigned Base64 URLs (including relative /playstream.php paths)
+  const atobRegex = /atob\(\s*["']([A-Za-z0-9+/=]{8,})["']\s*\)/gi;
   while ((match = atobRegex.exec(html)) !== null) {
     try {
       const decoded = atob(match[1]).trim();
-      if (/^https?:\/\//i.test(decoded)) {
+      if (/^(?:https?:\/\/|\/[a-z0-9_.-])/i.test(decoded)) {
         pushCandidate(decoded, "atob embed");
       }
     } catch {
       // ignore invalid base64
+    }
+  }
+
+  if (/\batob\s*\(/i.test(html)) {
+    const base64VarRegex =
+      /(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*["']([A-Za-z0-9+/=]{12,})["']/gi;
+    while ((match = base64VarRegex.exec(html)) !== null) {
+      try {
+        const decoded = atob(match[1]).trim();
+        if (/^(?:https?:\/\/|\/[a-z0-9_.-])/i.test(decoded)) {
+          pushCandidate(decoded, "atob var embed");
+        }
+      } catch {
+        // ignore invalid base64
+      }
     }
   }
 
@@ -409,7 +424,7 @@ export async function unwrapUrlToHls(
   const seen = new Set();
 
   const walk = async (url, ref, depth = 0) => {
-    if (!url || seen.has(url) || depth > 3 || !isCloudflareSafeUrl(url)) return;
+    if (!url || seen.has(url) || depth > 5 || !isCloudflareSafeUrl(url)) return;
     seen.add(url);
 
     if (/\.m3u8(\?|$)/i.test(url)) {
@@ -429,7 +444,9 @@ export async function unwrapUrlToHls(
     }
 
     try {
-      const resp = await fetch(buildProxyUrl(url, ref || providerMeta.origen));
+      const resp = await fetch(buildProxyUrl(url, ref || providerMeta.origen), {
+        signal: AbortSignal.timeout(4500),
+      });
       if (!resp.ok) return;
       const html = await resp.text();
       const found = extractEmbedSourcesFromHtml(html, url, providerMeta, canalLabel, exacto);
@@ -440,7 +457,7 @@ export async function unwrapUrlToHls(
 
       if (directMedia.length === 0) {
         const iframes = found.filter((s) => s.tipo === "iframe").slice(0, 2);
-        if (depth < 3 && iframes.length > 0) {
+        if (depth < 5 && iframes.length > 0) {
           for (const ifr of iframes) {
             await walk(ifr.rawUrl, url, depth + 1);
           }
@@ -658,7 +675,9 @@ export async function resolverFuente(evento, providerMeta, searchUrls) {
   for (const pageUrl of candidates) {
     if (aggregated.length >= MAX_SOURCES) break;
     try {
-      const resp = await fetch(buildProxyUrl(pageUrl, providerMeta.origen));
+      const resp = await fetch(buildProxyUrl(pageUrl, providerMeta.origen), {
+        signal: AbortSignal.timeout(5000),
+      });
       if (!resp.ok) continue;
       const html = await resp.text();
 

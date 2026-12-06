@@ -76,7 +76,7 @@ export default function StreamModal({
   const [fallidos, setFallidos] = useState(() => new Set());
   const [nivelesCalidad, setNivelesCalidad] = useState([]);
   const [nivelCalidad, setNivelCalidad] = useState(-1);
-  const [usarProxyEmbed, setUsarProxyEmbed] = useState(false);
+  const [modoEmbed, setModoEmbed] = useState("direct");
   const [resolucionEnVivo, setResolucionEnVivo] = useState("");
 
   const videoRef = useRef(null);
@@ -100,7 +100,7 @@ export default function StreamModal({
     setFallidos(new Set());
     setNivelesCalidad([]);
     setNivelCalidad(-1);
-    setUsarProxyEmbed(false);
+    setModoEmbed("direct");
     setResolucionEnVivo("");
     limpiarWatchdog();
   }, [evento?.id, limpiarWatchdog]);
@@ -192,7 +192,7 @@ export default function StreamModal({
     setReproduciendoConfirmado(false);
     setNivelesCalidad([]);
     setNivelCalidad(-1);
-    setUsarProxyEmbed(false);
+    setModoEmbed("direct");
     setResolucionEnVivo("");
 
     if (!evento || !fuenteActiva || !esReproductorHtml5) {
@@ -618,18 +618,23 @@ export default function StreamModal({
                 </>
               ) : (
                 <iframe
-                  key={`${fuenteActiva.url}-${usarProxyEmbed ? "proxy" : "direct"}`}
+                  key={`${fuenteActiva.url}-${modoEmbed}`}
                   src={
-                    usarProxyEmbed && buildSafeProxyEmbedUrl(fuenteActiva)
+                    modoEmbed === "proxy" && buildSafeProxyEmbedUrl(fuenteActiva)
                       ? buildSafeProxyEmbedUrl(fuenteActiva)
                       : fuenteActiva.url
                   }
                   title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
                   className="h-full w-full border-0 bg-black"
-                  sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-popups allow-popups-to-escape-sandbox"
+                  {...(modoEmbed === "sandbox"
+                    ? {
+                        sandbox:
+                          "allow-scripts allow-same-origin allow-forms allow-presentation allow-popups allow-popups-to-escape-sandbox",
+                      }
+                    : {})}
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                   allowFullScreen
-                  referrerPolicy="no-referrer"
+                  referrerPolicy={modoEmbed === "proxy" ? "no-referrer" : "origin"}
                 />
               )
             ) : (
@@ -805,18 +810,35 @@ export default function StreamModal({
                       </button>
                     </>
                   )}
-                  {!esReproductorHtml5 && buildSafeProxyEmbedUrl(fuenteActiva) && (
-                    <button
-                      type="button"
-                      onClick={() => setUsarProxyEmbed((v) => !v)}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                        usarProxyEmbed
-                          ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-300"
-                          : "border-white/10 bg-[#141A24] text-zinc-200 hover:border-white/25 hover:text-white"
-                      }`}
+                  {!esReproductorHtml5 && (
+                    <div
+                      role="group"
+                      aria-label="Modo de reproductor embed"
+                      className="inline-flex items-center rounded-lg border border-white/10 bg-[#10151E] p-0.5"
                     >
-                      {usarProxyEmbed ? "Proxy anti-bloqueo activo" : "Desbloquear con Proxy"}
-                    </button>
+                      {[
+                        { id: "direct", label: "Directo" },
+                        { id: "sandbox", label: "Anti-Popups" },
+                        ...(buildSafeProxyEmbedUrl(fuenteActiva)
+                          ? [{ id: "proxy", label: "Túnel Proxy Pro" }]
+                          : []),
+                      ].map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setModoEmbed(m.id)}
+                          className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                            modoEmbed === m.id
+                              ? m.id === "proxy"
+                                ? "bg-emerald-400 text-zinc-950"
+                                : "bg-white text-zinc-950"
+                              : "text-zinc-300 hover:text-white"
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
                   )}
                   {fuentesFiltradas.length > 1 && (
                     <button
@@ -846,7 +868,11 @@ export default function StreamModal({
 
               {!esReproductorHtml5 && (
                 <p className="rounded-lg border border-white/8 bg-[#10151E] px-3 py-2 text-xs text-zinc-400">
-                  Mostrando embed exacto protegido contra redirecciones. Si el reproductor externo queda en blanco, prueba «Desbloquear con Proxy», «Siguiente servidor» o «Abrir fuente original».
+                  {modoEmbed === "proxy"
+                    ? "Túnel Proxy Pro activo: elimina bloqueos X-Frame-Options, limpia anuncios y redirige las peticiones del reproductor por el Worker."
+                    : modoEmbed === "sandbox"
+                    ? "Modo Anti-Popups activo: bloquea ventanas y redirecciones externas. Si el vídeo no arranca, cambia a «Directo» o «Túnel Proxy Pro»."
+                    : "Modo Directo compatible (ideal para Turnstile, DaddyLive y reproductores sin bloqueo). Si sale error o en negro, cambia a «Túnel Proxy Pro» o pulsa «Siguiente servidor»."}
                 </p>
               )}
             </div>

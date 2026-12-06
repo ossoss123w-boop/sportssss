@@ -11,6 +11,15 @@ import {
   rewriteM3u8Manifest,
 } from "./server/proxy-core.js";
 
+function readRequestBody(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", () => resolve(Buffer.alloc(0)));
+  });
+}
+
 function cloudflareApiDevPlugin() {
   return {
     name: "cloudflare-api-dev-plugin",
@@ -47,18 +56,46 @@ function cloudflareApiDevPlugin() {
           }
 
           if (reqUrl.pathname === "/api/proxy") {
-            const upstream = await proxyFetch(targetUrl, referer);
+            const isPost = req.method === "POST";
+            const body = isPost ? await readRequestBody(req) : null;
+            const reqContentType = String(req.headers["content-type"] || "");
+            const upstream = await proxyFetch(targetUrl, referer, {
+              method: req.method,
+              body,
+              contentType: reqContentType,
+            });
             const contentType =
               upstream.headers.get("content-type") || "application/octet-stream";
+            const effectiveUrl = upstream.url || targetUrl;
+
+            if (/mpegurl/i.test(contentType) || /\.m3u8(\?|$)/i.test(effectiveUrl)) {
+              const manifest = await upstream.text();
+              if (manifest.includes("#EXTM3U")) {
+                const rewritten = rewriteM3u8Manifest(manifest, effectiveUrl, referer, reqUrl.origin);
+                res.writeHead(upstream.status, {
+                  ...CORS_HEADERS,
+                  "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+                  "Cache-Control": "no-store",
+                });
+                return res.end(rewritten);
+              }
+              res.writeHead(upstream.status, {
+                ...EMBED_FRAME_HEADERS,
+                "Content-Type": contentType,
+              });
+              return res.end(manifest);
+            }
+
             if (embedMode && /text\/html/i.test(contentType)) {
               const html = await upstream.text();
-              const rewrittenHtml = rewriteEmbedHtml(html, upstream.url || targetUrl);
+              const rewrittenHtml = rewriteEmbedHtml(html, effectiveUrl, reqUrl.origin, referer);
               res.writeHead(upstream.status, {
                 ...EMBED_FRAME_HEADERS,
                 "Content-Type": contentType,
               });
               return res.end(rewrittenHtml);
             }
+
             const buf = Buffer.from(await upstream.arrayBuffer());
             res.writeHead(upstream.status, {
               ...EMBED_FRAME_HEADERS,

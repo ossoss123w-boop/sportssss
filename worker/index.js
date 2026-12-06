@@ -39,11 +39,42 @@ export default {
       }
 
       if (url.pathname === "/api/proxy") {
-        const upstream = await proxyFetch(targetUrl, referer);
+        const isPost = request.method === "POST";
+        const body = isPost ? await request.arrayBuffer() : null;
+        const reqContentType = request.headers.get("content-type") || "";
+        const upstream = await proxyFetch(targetUrl, referer, {
+          method: request.method,
+          body,
+          contentType: reqContentType,
+        });
         const contentType = upstream.headers.get("content-type") || "application/octet-stream";
+        const effectiveUrl = upstream.url || targetUrl;
+
+        if (/mpegurl/i.test(contentType) || /\.m3u8(\?|$)/i.test(effectiveUrl)) {
+          const manifest = await upstream.text();
+          if (manifest.includes("#EXTM3U")) {
+            const rewritten = rewriteM3u8Manifest(manifest, effectiveUrl, referer, url.origin);
+            return new Response(rewritten, {
+              status: upstream.status,
+              headers: {
+                ...CORS_HEADERS,
+                "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+                "Cache-Control": "no-store",
+              },
+            });
+          }
+          return new Response(manifest, {
+            status: upstream.status,
+            headers: {
+              ...EMBED_FRAME_HEADERS,
+              "Content-Type": contentType,
+            },
+          });
+        }
+
         if (embedMode && /text\/html/i.test(contentType)) {
           const html = await upstream.text();
-          const rewrittenHtml = rewriteEmbedHtml(html, upstream.url || targetUrl);
+          const rewrittenHtml = rewriteEmbedHtml(html, effectiveUrl, url.origin, referer);
           return new Response(rewrittenHtml, {
             status: upstream.status,
             headers: {
@@ -52,6 +83,7 @@ export default {
             },
           });
         }
+
         return new Response(upstream.body, {
           status: upstream.status,
           headers: {
