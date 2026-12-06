@@ -37,6 +37,15 @@ function cloudflareApiDevPlugin() {
             return res.end(JSON.stringify({ error: "Falta parámetro ?url=" }));
           }
 
+          const parsedTarget = new URL(targetUrl);
+          if (parsedTarget.origin === reqUrl.origin) {
+            res.writeHead(400, {
+              ...CORS_HEADERS,
+              "Content-Type": "application/json; charset=utf-8",
+            });
+            return res.end(JSON.stringify({ error: "No se permite auto-proxy" }));
+          }
+
           if (reqUrl.pathname === "/api/proxy") {
             const upstream = await proxyFetch(targetUrl, referer);
             const contentType =

@@ -25,6 +25,22 @@ function normalizarHlsRelativa(url) {
   return `/api/hls?url=${encodeURIComponent(url)}`;
 }
 
+function buildSafeProxyEmbedUrl(fuente) {
+  const raw = fuente?.rawUrl || fuente?.url || "";
+  if (!/^https?:\/\//i.test(raw)) return null;
+  try {
+    const parsed = new URL(raw);
+    if (typeof window !== "undefined" && parsed.origin === window.location.origin) {
+      return null;
+    }
+    return `/api/proxy?url=${encodeURIComponent(raw)}&ref=${encodeURIComponent(
+      fuente?.referer || ""
+    )}&embed=1`;
+  } catch {
+    return null;
+  }
+}
+
 function normalizarIdioma(code = "EN") {
   const upper = String(code || "EN").toUpperCase();
   if (upper === "ES" || upper === "AR" || upper === "EN") return upper;
@@ -568,12 +584,8 @@ export default function StreamModal({
                 <iframe
                   key={`${fuenteActiva.url}-${usarProxyEmbed ? "proxy" : "direct"}`}
                   src={
-                    usarProxyEmbed
-                      ? `/api/proxy?url=${encodeURIComponent(
-                          fuenteActiva.rawUrl || fuenteActiva.url
-                        )}&ref=${encodeURIComponent(
-                          fuenteActiva.referer || ""
-                        )}&embed=1`
+                    usarProxyEmbed && buildSafeProxyEmbedUrl(fuenteActiva)
+                      ? buildSafeProxyEmbedUrl(fuenteActiva)
                       : fuenteActiva.url
                   }
                   title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
@@ -747,7 +759,7 @@ export default function StreamModal({
                       </button>
                     </>
                   )}
-                  {!esReproductorHtml5 && (
+                  {!esReproductorHtml5 && buildSafeProxyEmbedUrl(fuenteActiva) && (
                     <button
                       type="button"
                       onClick={() => setUsarProxyEmbed((v) => !v)}

@@ -30,6 +30,14 @@ export default {
     }
 
     try {
+      const parsedTarget = new URL(targetUrl);
+      if (parsedTarget.origin === url.origin) {
+        return new Response(JSON.stringify({ error: "No se permite auto-proxy" }), {
+          status: 400,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" },
+        });
+      }
+
       if (url.pathname === "/api/proxy") {
         const upstream = await proxyFetch(targetUrl, referer);
         const contentType = upstream.headers.get("content-type") || "application/octet-stream";
