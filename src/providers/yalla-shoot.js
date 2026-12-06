@@ -14,6 +14,9 @@ const provider = {
     const q = [evento.local, evento.visitante].filter(Boolean).join(" ");
     return resolverFuente(evento, this, [
       this.origen,
+      "https://yallashoot.store/matches-today/",
+      "https://n.mkooraa.com/sport-hd1/",
+      "https://n.mkooraa.com/sport-hd2/",
       this.buildSearchHurl(q),
       "https://yallashoot.today/",
     ]);

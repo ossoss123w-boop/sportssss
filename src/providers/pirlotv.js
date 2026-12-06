@@ -3,7 +3,7 @@ import { resolverFuente } from "./_extractor.js";
 const provider = {
   id: "pirlotv",
   nombre: "Pirlo TV",
-  deportes: ["Futbol"],
+  deportes: ["Futbol", "Motor", "Baloncesto", "Tenis"],
   origen: "https://pirlotv.com.im",
   idiomaDefault: "ES",
   buildSearchHurl() {
@@ -13,6 +13,7 @@ const provider = {
     return resolverFuente(evento, this, [
       this.origen,
       "https://pirlotv.com.im/deportes",
+      "https://pirlotv.com.im/en-vivo/espn-1",
     ]);
   },
 };

@@ -1,11 +1,17 @@
 const ESPN_ENDPOINTS = [
   { deporte: "Futbol", liga: "LaLiga", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/esp.1/scoreboard" },
-  { deporte: "Futbol", liga: "Premier League", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard" },
+  { deporte: "Futbol", liga: "Copa del Rey", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/esp.copa_del_rey/scoreboard" },
   { deporte: "Futbol", liga: "UEFA Champions League", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.champions/scoreboard" },
+  { deporte: "Futbol", liga: "Premier League", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard" },
   { deporte: "Futbol", liga: "Serie A", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/ita.1/scoreboard" },
+  { deporte: "Futbol", liga: "Bundesliga", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/ger.1/scoreboard" },
+  { deporte: "Futbol", liga: "Ligue 1", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/scoreboard" },
+  { deporte: "Futbol", liga: "CAF Champions League", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/caf.champions/scoreboard" },
+  { deporte: "Futbol", liga: "Saudi Pro League", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/ksa.1/scoreboard" },
   { deporte: "MMA", liga: "UFC", url: "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard" },
   { deporte: "Motor", liga: "Formula 1", url: "https://site.api.espn.com/apis/site/v2/sports/racing/f1/scoreboard" },
   { deporte: "Motor", liga: "NASCAR Cup", url: "https://site.api.espn.com/apis/site/v2/sports/racing/nascar-premier/scoreboard" },
+  { deporte: "Motor", liga: "IndyCar", url: "https://site.api.espn.com/apis/site/v2/sports/racing/irl/scoreboard" },
   { deporte: "Baloncesto", liga: "NBA", url: "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard" },
   { deporte: "Baloncesto", liga: "WNBA", url: "https://site.api.espn.com/apis/site/v2/sports/basketball/wnba/scoreboard" },
   { deporte: "NFL", liga: "NFL", url: "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard" },
@@ -17,6 +23,11 @@ const ESPN_ENDPOINTS = [
 ];
 
 const THESPORTSDB_ENDPOINTS = [
+  { deporte: "Futbol", liga: "Botola Pro (Marruecos)", url: "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=4520" },
+  { deporte: "Futbol", liga: "Botola Pro (Marruecos)", url: "https://www.thesportsdb.com/api/v1/json/123/eventspastleague.php?id=4520" },
+  { deporte: "Futbol", liga: "Botola 2 (Marruecos)", url: "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=4657" },
+  { deporte: "Baloncesto", liga: "Liga ACB (España)", url: "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=4408" },
+  { deporte: "Motor", liga: "MotoGP", url: "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=4407" },
   { deporte: "Ciclismo", liga: "UCI World Tour", url: "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=4464" },
   { deporte: "Ciclismo", liga: "UCI World Tour", url: "https://www.thesportsdb.com/api/v1/json/123/eventspastleague.php?id=4464" },
   { deporte: "Cricket", liga: "ICC Cricket", url: "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=4460" },
@@ -123,7 +134,7 @@ function normalizarTheSportsDb(json, meta) {
     return {
       id: `tsdb-${ev.idEvent}`,
       deporte: meta.deporte,
-      liga: ev.strLeague || meta.liga,
+      liga: meta.liga || ev.strLeague,
       local: ev.strHomeTeam || ev.strEvent || "Etapa / Carrera",
       visitante: ev.strAwayTeam || "",
       inicio_utc: inicioUtc,

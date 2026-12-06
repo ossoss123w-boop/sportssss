@@ -314,6 +314,7 @@ export default function App() {
   const [cargandoEventos, setCargandoEventos] = useState(true);
   const [errorCarga, setErrorCarga] = useState("");
   const [categoriaActiva, setCategoriaActiva] = useState("Todos");
+  const [subcategoriaActiva, setSubcategoriaActiva] = useState("Todas");
   const [estadoFiltro, setEstadoFiltro] = useState("todos");
   const [busqueda, setBusqueda] = useState("");
   const [eventoModal, setEventoModal] = useState(null);
@@ -369,10 +370,48 @@ export default function App() {
     return eventos.find((ev) => ev.estado === "EN DIRECTO") || eventos[0];
   }, [eventos]);
 
+  const subcategoriasDisponibles = useMemo(() => {
+    const PRIORITY_LEAGUES = [
+      "Botola Pro (Marruecos)",
+      "Botola 2 (Marruecos)",
+      "UEFA Champions League",
+      "LaLiga",
+      "Copa del Rey",
+      "Premier League",
+      "CAF Champions League",
+      "Saudi Pro League",
+      "Serie A",
+      "Bundesliga",
+      "Ligue 1",
+      "UFC",
+      "NBA",
+      "Liga ACB (España)",
+      "Formula 1",
+      "MotoGP",
+    ];
+    const base =
+      categoriaActiva === "Todos"
+        ? eventos
+        : eventos.filter((ev) => ev.deporte === categoriaActiva);
+    const setLigas = new Set(base.map((ev) => ev.liga).filter(Boolean));
+    const ordenadas = [...setLigas].sort((a, b) => {
+      const ia = PRIORITY_LEAGUES.indexOf(a);
+      const ib = PRIORITY_LEAGUES.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b, "es");
+    });
+    return ordenadas;
+  }, [eventos, categoriaActiva]);
+
   const eventosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     return eventos.filter((ev) => {
       if (categoriaActiva !== "Todos" && ev.deporte !== categoriaActiva) {
+        return false;
+      }
+      if (subcategoriaActiva !== "Todas" && ev.liga !== subcategoriaActiva) {
         return false;
       }
       if (estadoFiltro === "directo" && ev.estado !== "EN DIRECTO") {
@@ -386,7 +425,7 @@ export default function App() {
         `${ev.deporte} ${ev.liga} ${ev.local} ${ev.visitante}`.toLowerCase();
       return texto.includes(q);
     });
-  }, [eventos, categoriaActiva, estadoFiltro, busqueda]);
+  }, [eventos, categoriaActiva, subcategoriaActiva, estadoFiltro, busqueda]);
 
   const eventosCarrusel = useMemo(
     () => eventosFiltrados.slice(0, 12),
@@ -423,6 +462,7 @@ export default function App() {
 
   const limpiarFiltros = () => {
     setCategoriaActiva("Todos");
+    setSubcategoriaActiva("Todas");
     setEstadoFiltro("todos");
     setBusqueda("");
   };
@@ -574,7 +614,10 @@ export default function App() {
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setCategoriaActiva(cat)}
+                  onClick={() => {
+                    setCategoriaActiva(cat);
+                    setSubcategoriaActiva("Todas");
+                  }}
                   className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
                     activa
                       ? "bg-white text-zinc-950"
@@ -586,6 +629,42 @@ export default function App() {
               );
             })}
           </nav>
+
+          {subcategoriasDisponibles.length > 0 && (
+            <nav
+              aria-label="Ligas y competiciones"
+              className="no-scrollbar mt-2 flex items-center gap-2 overflow-x-auto pb-1"
+            >
+              <button
+                type="button"
+                onClick={() => setSubcategoriaActiva("Todas")}
+                className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  subcategoriaActiva === "Todas"
+                    ? "bg-amber-400 text-zinc-950"
+                    : "border border-white/8 bg-[#0E131C] text-zinc-400 hover:border-white/20 hover:text-white"
+                }`}
+              >
+                Todas las ligas
+              </button>
+              {subcategoriasDisponibles.map((liga) => {
+                const activa = subcategoriaActiva === liga;
+                return (
+                  <button
+                    key={liga}
+                    type="button"
+                    onClick={() => setSubcategoriaActiva(liga)}
+                    className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      activa
+                        ? "bg-amber-400 text-zinc-950"
+                        : "border border-white/8 bg-[#0E131C] text-zinc-300 hover:border-white/20 hover:text-white"
+                    }`}
+                  >
+                    {liga}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
 
           <div className="mt-4 flex flex-col gap-3 border-b border-white/8 pb-5 md:flex-row md:items-center md:justify-between">
             <div className="relative w-full md:max-w-sm">

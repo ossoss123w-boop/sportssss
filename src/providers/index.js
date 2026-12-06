@@ -103,10 +103,8 @@ export async function buscarFuentesEvento(evento) {
     }
   }
 
-  fuentes.sort((a, b) => {
-    if (a.tipo === b.tipo) return 0;
-    return a.tipo === "hls" ? -1 : 1;
-  });
+  const rank = (tipo) => (tipo === "hls" ? 0 : tipo === "html5" ? 1 : 2);
+  fuentes.sort((a, b) => rank(a.tipo) - rank(b.tipo));
 
   return fuentes;
 }
