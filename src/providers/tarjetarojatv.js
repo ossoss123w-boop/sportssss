@@ -1,6 +1,6 @@
 import {
   buildProxyUrl,
-  scoreTextAgainstEvent,
+  scoreStrictEventMatch,
   unwrapUrlToHls,
 } from "./_extractor.js";
 
@@ -22,7 +22,7 @@ function decodeTarjetaEmbed(embedIframe = "") {
 const provider = {
   id: "tarjetarojatv",
   nombre: "Tarjeta Roja HD (ES)",
-  deportes: ["Futbol", "Baloncesto", "Tenis", "Motor"],
+  deportes: ["Futbol", "Baloncesto", "Tenis", "Motor", "MMA"],
   origen: "https://www.tarjetarojatv.uk",
   idiomaDefault: "ES",
   buildSearchHurl() {
@@ -40,10 +40,12 @@ const provider = {
         .map((item) => {
           const attr = item?.attributes || {};
           const desc = `${attr.diary_description || ""} ${attr.home_team || ""} ${attr.away_team || ""}`;
-          return { item, score: scoreTextAgainstEvent(desc, evento) };
+          return { item, score: scoreStrictEventMatch(desc, evento) };
         })
         .filter((x) => x.score > 0)
         .sort((a, b) => b.score - a.score);
+
+      if (ranked.length === 0) return [];
 
       const picks = ranked
         .slice(0, 2)
@@ -58,8 +60,8 @@ const provider = {
         .filter((x) => x.url);
 
       const resolved = await Promise.allSettled(
-        picks.slice(0, 5).map((p) =>
-          unwrapUrlToHls(p.url, this.origen, this, p.canal, "1080p")
+        picks.slice(0, 6).map((p) =>
+          unwrapUrlToHls(p.url, this.origen, this, p.canal, "1080p", true)
         )
       );
 
@@ -70,7 +72,7 @@ const provider = {
         for (const s of r.value) {
           if (!seen.has(s.rawUrl)) {
             seen.add(s.rawUrl);
-            out.push({ ...s, idioma: "ES" });
+            out.push({ ...s, exacto: true });
           }
         }
       }

@@ -10,11 +10,7 @@ const provider = {
     return "https://rojadirectatv.icu/";
   },
   async buscar(evento) {
-    return resolverFuente(evento, this, [
-      "https://rojadirectatv.icu/",
-      "https://futbollibrehoy.org/en-vivo/espn-2",
-      "https://futbollibrehoy.org/en-vivo/fox-sports-1",
-    ]);
+    return resolverFuente(evento, this, ["https://rojadirectatv.icu/"]);
   },
 };
 

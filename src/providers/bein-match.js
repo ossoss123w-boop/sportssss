@@ -13,8 +13,6 @@ const provider = {
     return resolverFuente(evento, this, [
       "https://hdbeinmatch.com/",
       "https://beiinmatch.club/",
-      "https://1.shootinggames1.com/albaplayer/bein-sports-hd-1/?serv=2",
-      "https://1.shootinggames1.com/albaplayer/bein-sports-hd-2/?serv=3",
     ]);
   },
 };

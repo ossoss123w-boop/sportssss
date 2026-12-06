@@ -13,9 +13,6 @@ const provider = {
     return resolverFuente(evento, this, [
       "https://pirlo.store/",
       "https://pelotalibretv.nl/",
-      "https://pirlo.store/en-vivo/espn-1",
-      "https://pirlo.store/en-vivo/fox-sports-1",
-      "https://pelotalibretv.nl/en-vivo/tudn-mx",
     ]);
   },
 };

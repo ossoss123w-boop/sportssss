@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Hls from "hls.js";
 import {
   AlertCircle,
@@ -16,6 +16,8 @@ import {
   X,
 } from "lucide-react";
 import { PROVEEDORES, porDeporte } from "../providers/index.js";
+
+const FAILOVER_TIMEOUT_MS = 5000;
 
 function normalizarHlsRelativa(url) {
   if (!url) return "";
@@ -50,19 +52,34 @@ export default function StreamModal({
   const [idiomaActivo, setIdiomaActivo] = useState("ALL");
   const [indiceActivo, setIndiceActivo] = useState(0);
   const [hlsError, setHlsError] = useState("");
+  const [autoSkipAviso, setAutoSkipAviso] = useState("");
   const [reintentoNonce, setReintentoNonce] = useState(0);
   const [reproduciendo, setReproduciendo] = useState(true);
+  const [reproduciendoConfirmado, setReproduciendoConfirmado] = useState(false);
   const [silenciado, setSilenciado] = useState(false);
+  const [fallidos, setFallidos] = useState(() => new Set());
 
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
+  const watchdogRef = useRef(null);
+
+  const limpiarWatchdog = useCallback(() => {
+    if (watchdogRef.current) {
+      clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     setIdiomaActivo("ALL");
     setIndiceActivo(0);
     setHlsError("");
+    setAutoSkipAviso("");
     setReproduciendo(true);
-  }, [evento?.id]);
+    setReproduciendoConfirmado(false);
+    setFallidos(new Set());
+    limpiarWatchdog();
+  }, [evento?.id, limpiarWatchdog]);
 
   useEffect(() => {
     if (!evento) return undefined;
@@ -89,6 +106,10 @@ export default function StreamModal({
 
   useEffect(() => {
     setIndiceActivo(0);
+    setHlsError("");
+    setAutoSkipAviso("");
+    setReproduciendoConfirmado(false);
+    setFallidos(new Set());
   }, [idiomaActivo]);
 
   useEffect(() => {
@@ -102,12 +123,49 @@ export default function StreamModal({
     fuenteActiva &&
     (fuenteActiva.tipo === "hls" || fuenteActiva.tipo === "html5");
 
+  const saltarASiguienteServidor = useCallback(
+    (razon) => {
+      limpiarWatchdog();
+      if (!fuenteActiva) return;
+
+      setFallidos((prev) => {
+        const nextSet = new Set(prev);
+        nextSet.add(fuenteActiva.url);
+
+        const nextIdx = fuentesFiltradas.findIndex(
+          (src, idx) => idx !== indiceActivo && !nextSet.has(src.url)
+        );
+
+        if (nextIdx !== -1) {
+          const destino = fuentesFiltradas[nextIdx];
+          const nombreDestino =
+            destino.canal && destino.canal !== destino.proveedor
+              ? destino.canal
+              : destino.proveedor;
+          setAutoSkipAviso(`${razon} — pasando a ${nombreDestino}...`);
+          setHlsError("");
+          setReproduciendoConfirmado(false);
+          setIndiceActivo(nextIdx);
+        } else {
+          setAutoSkipAviso("");
+          setHlsError(
+            "Los servidores HTML5 probados no respondieron desde esta red. Cambia de idioma o abre una fuente alternativa."
+          );
+        }
+        return nextSet;
+      });
+    },
+    [fuenteActiva, fuentesFiltradas, indiceActivo, limpiarWatchdog]
+  );
+
   useEffect(() => {
+    limpiarWatchdog();
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
     setHlsError("");
+    setReproduciendoConfirmado(false);
 
     if (!evento || !fuenteActiva || !esReproductorHtml5) {
       return undefined;
@@ -116,16 +174,40 @@ export default function StreamModal({
     const video = videoRef.current;
     if (!video) return undefined;
 
+    let cancelado = false;
+
+    // 5-second watchdog: auto-skip if server stalls or stays spinning
+    watchdogRef.current = setTimeout(() => {
+      if (!cancelado) {
+        saltarASiguienteServidor("Servidor lento (>5s sin señal)");
+      }
+    }, FAILOVER_TIMEOUT_MS);
+
+    const marcarReproduciendo = () => {
+      if (cancelado) return;
+      limpiarWatchdog();
+      setReproduciendoConfirmado(true);
+      setHlsError("");
+      setAutoSkipAviso("");
+    };
+
+    video.addEventListener("playing", marcarReproduciendo);
+    video.addEventListener("loadeddata", marcarReproduciendo);
+
     if (fuenteActiva.tipo === "html5") {
       video.src = fuenteActiva.url;
       video.play().catch(() => {});
       const onError = () => {
-        setHlsError(
-          "No se pudo reproducir este archivo HTML5. Selecciona otro servidor de la lista."
-        );
+        if (!cancelado) {
+          saltarASiguienteServidor("Error al cargar HTML5");
+        }
       };
       video.addEventListener("error", onError);
       return () => {
+        cancelado = true;
+        limpiarWatchdog();
+        video.removeEventListener("playing", marcarReproduciendo);
+        video.removeEventListener("loadeddata", marcarReproduciendo);
         video.removeEventListener("error", onError);
         video.removeAttribute("src");
       };
@@ -137,27 +219,26 @@ export default function StreamModal({
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
+        manifestLoadingTimeOut: 4500,
+        manifestLoadingMaxRetry: 1,
+        levelLoadingTimeOut: 4500,
+        fragLoadingTimeOut: 4500,
+        fragLoadingMaxRetry: 1,
       });
       hlsRef.current = hls;
 
-      let recoveredNetwork = false;
       let recoveredMedia = false;
 
       hls.loadSource(streamUrl);
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        setHlsError("");
+        if (cancelado) return;
         video.play().catch(() => {});
       });
 
       hls.on(Hls.Events.ERROR, (_, data) => {
-        if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !recoveredNetwork) {
-          recoveredNetwork = true;
-          hls.startLoad();
-          return;
-        }
+        if (cancelado || !data.fatal) return;
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
           recoveredMedia = true;
           hls.recoverMediaError();
@@ -165,12 +246,14 @@ export default function StreamModal({
         }
         hls.destroy();
         hlsRef.current = null;
-        setHlsError(
-          "Este servidor HLS no respondió o bloqueó la conexión. Prueba otro servidor de la lista."
-        );
+        saltarASiguienteServidor("Señal HLS bloqueada o caída");
       });
 
       return () => {
+        cancelado = true;
+        limpiarWatchdog();
+        video.removeEventListener("playing", marcarReproduciendo);
+        video.removeEventListener("loadeddata", marcarReproduciendo);
         hls.destroy();
         hlsRef.current = null;
       };
@@ -180,23 +263,35 @@ export default function StreamModal({
       video.src = streamUrl;
       video.play().catch(() => {});
       const handleNativeError = () => {
-        setHlsError(
-          "El flujo HTML5/HLS no respondió en este navegador. Prueba otro servidor."
-        );
+        if (!cancelado) {
+          saltarASiguienteServidor("Flujo HLS no respondió");
+        }
       };
       video.addEventListener("error", handleNativeError);
       return () => {
+        cancelado = true;
+        limpiarWatchdog();
+        video.removeEventListener("playing", marcarReproduciendo);
+        video.removeEventListener("loadeddata", marcarReproduciendo);
         video.removeEventListener("error", handleNativeError);
         video.removeAttribute("src");
       };
     }
 
+    limpiarWatchdog();
     setHlsError("Tu navegador no soporta reproducción HLS.");
     return undefined;
-  }, [evento, fuenteActiva, esReproductorHtml5, reintentoNonce]);
+  }, [
+    evento,
+    fuenteActiva,
+    esReproductorHtml5,
+    reintentoNonce,
+    limpiarWatchdog,
+    saltarASiguienteServidor,
+  ]);
 
   const servidoresPorIdioma = useMemo(() => {
-    if (!evento) return { ES: [], AR: [], EN: [] };
+    if (!evento || evento.esCanalTv) return { ES: [], AR: [], EN: [] };
     const compatibles = porDeporte(evento.deporte);
     const combinar = (lang) => {
       const primarios = compatibles.filter(
@@ -231,6 +326,7 @@ export default function StreamModal({
       video.play().catch(() => {});
       setReproduciendo(true);
     } else {
+      limpiarWatchdog();
       video.pause();
       setReproduciendo(false);
     }
@@ -312,50 +408,62 @@ export default function StreamModal({
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {/* Language Selector (3 Idiomas: Español, Árabe, Inglés + Todos) */}
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div
-              role="group"
-              aria-label="Elegir idioma de transmisión"
-              className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/8 bg-[#10151E] p-1"
-            >
-              {[
-                { id: "ALL", label: `Todos (${conteoIdiomas.ALL})` },
-                { id: "ES", label: `Español (${conteoIdiomas.ES})` },
-                { id: "AR", label: `Árabe (${conteoIdiomas.AR})` },
-                { id: "EN", label: `Inglés (${conteoIdiomas.EN})` },
-              ].map((tab) => {
-                const activo = idiomaActivo === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setIdiomaActivo(tab.id)}
-                    className={`cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      activo
-                        ? "bg-white text-zinc-950"
-                        : "text-zinc-300 hover:bg-white/5 hover:text-white"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {onRetry && (
-              <button
-                type="button"
-                onClick={() => onRetry(evento)}
-                disabled={cargando}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+          {!evento.esCanalTv && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div
+                role="group"
+                aria-label="Elegir idioma de transmisión"
+                className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/8 bg-[#10151E] p-1"
               >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${cargando ? "animate-spin" : ""}`}
-                />
-                Buscar más servidores
-              </button>
-            )}
-          </div>
+                {[
+                  { id: "ALL", label: `Todos (${conteoIdiomas.ALL})` },
+                  { id: "ES", label: `Español (${conteoIdiomas.ES})` },
+                  { id: "AR", label: `Árabe (${conteoIdiomas.AR})` },
+                  { id: "EN", label: `Inglés (${conteoIdiomas.EN})` },
+                ].map((tab) => {
+                  const activo = idiomaActivo === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setIdiomaActivo(tab.id)}
+                      className={`cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                        activo
+                          ? "bg-white text-zinc-950"
+                          : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={() => onRetry(evento)}
+                  disabled={cargando}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${cargando ? "animate-spin" : ""}`}
+                  />
+                  Buscar más servidores
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Auto-failover Status Notice */}
+          {autoSkipAviso && (
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-amber-400/25 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-200">
+              <span className="inline-flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                {autoSkipAviso}
+              </span>
+            </div>
+          )}
 
           {/* HTML5 + Embed Player Viewport */}
           <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black">
@@ -364,10 +472,10 @@ export default function StreamModal({
                 <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
                 <div>
                   <p className="text-sm font-semibold text-white">
-                    Extrayendo servidores HTML5 y señales disponibles
+                    Verificando señales exactas para este partido
                   </p>
                   <p className="mt-1 text-xs text-zinc-400">
-                    Consultando proveedores en Español, Árabe e Inglés vía proxy...
+                    Comprobando disponibilidad HTML5 y embeds en Español, Árabe e Inglés...
                   </p>
                 </div>
               </div>
@@ -383,6 +491,11 @@ export default function StreamModal({
                     onPause={() => setReproduciendo(false)}
                     className="h-full w-full bg-black object-contain"
                   />
+                  {!reproduciendoConfirmado && !hlsError && (
+                    <div className="pointer-events-none absolute bottom-12 left-3 rounded-md bg-black/75 px-2.5 py-1 text-[11px] font-medium text-zinc-200">
+                      Conectando señal HTML5 (salto automático en 5s si no responde)...
+                    </div>
+                  )}
                   {hlsError && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-center">
                       <AlertCircle className="h-8 w-8 text-amber-400" />
@@ -390,25 +503,33 @@ export default function StreamModal({
                       <div className="flex flex-wrap justify-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setReintentoNonce((n) => n + 1)}
+                          onClick={() => {
+                            setFallidos(new Set());
+                            setReintentoNonce((n) => n + 1);
+                          }}
                           className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
-                          Reintentar HTML5
+                          Reintentar
                         </button>
-                        {fuentesFiltradas.length > 1 && (
+                        {idiomaActivo !== "ALL" && conteoIdiomas.EN > 0 && (
                           <button
                             type="button"
-                            onClick={() =>
-                              setIndiceActivo(
-                                (prev) => (prev + 1) % fuentesFiltradas.length
-                              )
-                            }
-                            className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
+                            onClick={() => setIdiomaActivo("EN")}
+                            className="cursor-pointer rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
                           >
-                            Probar siguiente servidor
+                            Cambiar a Inglés ({conteoIdiomas.EN})
                           </button>
                         )}
+                        <a
+                          href={fuenteActiva.rawUrl || fuenteActiva.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
+                        >
+                          Abrir fuente original
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
                       </div>
                     </div>
                   )}
@@ -430,13 +551,13 @@ export default function StreamModal({
                 <div className="max-w-md">
                   <p className="text-sm font-semibold text-white">
                     {idiomaActivo !== "ALL" && fuentes.length > 0
-                      ? `No hay señales automáticas en ${formatearIdioma(idiomaActivo)}`
-                      : "No se detectaron streams automáticos para este evento"}
+                      ? `No hay señales exactas de este partido en ${formatearIdioma(idiomaActivo)}`
+                      : "No se detectaron señales automáticas para este partido todavía"}
                   </p>
                   <p className="mt-1 text-xs text-zinc-400">
                     {idiomaActivo !== "ALL" && conteoIdiomas.EN > 0
-                      ? "Puedes cambiar al instante a Inglés o abrir los servidores manuales de abajo."
-                      : "Prueba los servidores directos en Español, Árabe e Inglés listados abajo."}
+                      ? "Puedes cambiar al instante a Inglés o abrir los servidores del partido abajo."
+                      : "Prueba otro idioma, reintenta la búsqueda o abre uno de los servidores directos de abajo."}
                   </p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
@@ -486,13 +607,25 @@ export default function StreamModal({
                   <span aria-hidden="true" className="text-zinc-600">
                     ·
                   </span>
-                  <span className="font-mono uppercase text-emerald-400">
-                    {esReproductorHtml5 ? "HTML5 / HLS" : "EMBED IFRAME"}
+                  <span
+                    className={`font-mono uppercase ${
+                      esReproductorHtml5
+                        ? fuenteActiva.verificado
+                          ? "text-emerald-400"
+                          : "text-zinc-300"
+                        : "text-amber-400"
+                    }`}
+                  >
+                    {esReproductorHtml5
+                      ? fuenteActiva.verificado
+                        ? "HTML5 Verificado"
+                        : "HTML5 / HLS"
+                      : "Embed exacto"}
                   </span>
                   <span aria-hidden="true" className="text-zinc-600">
                     ·
                   </span>
-                  <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white">
+                  <span className="font-mono font-bold text-white tabular-nums">
                     {fuenteActiva.calidad || "1080p"}
                   </span>
                   <span aria-hidden="true" className="text-zinc-600">
@@ -557,11 +690,12 @@ export default function StreamModal({
                   {fuentesFiltradas.length > 1 && (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        setAutoSkipAviso("");
                         setIndiceActivo(
                           (prev) => (prev + 1) % fuentesFiltradas.length
-                        )
-                      }
+                        );
+                      }}
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
                     >
                       Siguiente servidor
@@ -581,7 +715,7 @@ export default function StreamModal({
 
               {!esReproductorHtml5 && (
                 <p className="rounded-lg border border-white/8 bg-[#10151E] px-3 py-2 text-xs text-zinc-400">
-                  Si este servidor embed aparece en negro dentro del Preview de AI Studio, selecciona un servidor <span className="font-semibold text-emerald-400">HTML5 / HLS</span>, pulsa «Siguiente servidor» o ábrelo en pestaña nueva.
+                  Mostrando embed exacto del partido. Si el reproductor externo queda en negro en Preview, pulsa «Siguiente servidor» o «Abrir fuente original».
                 </p>
               )}
             </div>
@@ -592,12 +726,12 @@ export default function StreamModal({
             <div className="mt-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-zinc-300">
-                  Servidores detectados ({fuentesFiltradas.length})
+                  Servidores del partido ({fuentesFiltradas.length})
                 </h3>
                 {cargando && (
                   <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Buscando más servidores...
+                    Verificando señales...
                   </span>
                 )}
               </div>
@@ -605,18 +739,33 @@ export default function StreamModal({
                 {fuentesFiltradas.map((src, idx) => {
                   const activa = idx === indiceActivo;
                   const isHtml5 = src.tipo === "hls" || src.tipo === "html5";
+                  const estaCaido = fallidos.has(src.url);
                   const labelPrincipal =
                     src.canal && src.canal !== src.proveedor
                       ? src.canal
                       : src.proveedor;
+                  const estadoLabel = estaCaido
+                    ? "Sin respuesta"
+                    : isHtml5
+                    ? src.verificado
+                      ? "HTML5 Verificado"
+                      : "HTML5 / HLS"
+                    : "Embed exacto";
+
                   return (
                     <button
                       key={`${src.proveedorId}-${src.url}-${idx}`}
                       type="button"
-                      onClick={() => setIndiceActivo(idx)}
+                      onClick={() => {
+                        setAutoSkipAviso("");
+                        setHlsError("");
+                        setIndiceActivo(idx);
+                      }}
                       className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left transition-colors ${
                         activa
                           ? "border-white bg-white text-zinc-950"
+                          : estaCaido
+                          ? "border-white/5 bg-[#0D1119] text-zinc-500 hover:border-white/15"
                           : "border-white/8 bg-[#121822] text-zinc-200 hover:border-white/20 hover:bg-[#171F2C]"
                       }`}
                     >
@@ -625,26 +774,32 @@ export default function StreamModal({
                           {labelPrincipal}
                         </p>
                         <p
-                          className={`mt-0.5 truncate text-[11px] ${
-                            activa ? "text-zinc-700" : "text-zinc-400"
+                          className={`mt-0.5 truncate text-[11px] tabular-nums ${
+                            activa
+                              ? "text-zinc-700"
+                              : estaCaido
+                              ? "text-zinc-600"
+                              : "text-zinc-400"
                           }`}
                         >
-                          {isHtml5 ? "HTML5" : "IFRAME"} · {src.calidad || "1080p"} ·{" "}
+                          {estadoLabel} · {src.calidad || "1080p"} ·{" "}
                           {normalizarIdioma(src.idioma)} · {src.proveedor}
                         </p>
                       </div>
                       <span
-                        className={`shrink-0 font-mono text-[11px] font-semibold ${
+                        className={`shrink-0 font-mono text-[11px] font-semibold tabular-nums ${
                           activa
                             ? "text-zinc-950"
-                            : isHtml5
+                            : estaCaido
+                            ? "text-red-400/70"
+                            : isHtml5 && src.verificado
                             ? "text-emerald-400"
+                            : isHtml5
+                            ? "text-zinc-400"
                             : "text-amber-400"
                         }`}
                       >
-                        {src.calidad === "1080p" || src.calidad === "4K"
-                          ? `${src.calidad}`
-                          : `S${idx + 1}`}
+                        {src.calidad || `S${idx + 1}`}
                       </span>
                     </button>
                   );
@@ -654,45 +809,47 @@ export default function StreamModal({
           )}
 
           {/* Full Multi-Language Backup Server Directory (ES, AR, EN) */}
-          <div className="mt-6 space-y-4 border-t border-white/8 pt-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-xs font-semibold text-zinc-300">
-                Todos los servidores disponibles por idioma ({PROVEEDORES.length} proveedores)
-              </h3>
-              <span className="text-[11px] text-zinc-500">
-                Abre cualquier servidor alternativo si alguno falla
-              </span>
-            </div>
+          {!evento.esCanalTv && (
+            <div className="mt-6 space-y-4 border-t border-white/8 pt-5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-xs font-semibold text-zinc-300">
+                  Todos los proveedores de respaldo por idioma ({PROVEEDORES.length})
+                </h3>
+                <span className="text-[11px] text-zinc-500">
+                  Abre cualquier sitio directo en pestaña nueva si lo prefieres
+                </span>
+              </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              {[
-                { key: "ES", titulo: "Servidores en Español (ES)" },
-                { key: "AR", titulo: "Servidores en Árabe (AR)" },
-                { key: "EN", titulo: "Servidores en Inglés (EN)" },
-              ].map((grupo) => (
-                <div
-                  key={grupo.key}
-                  className="rounded-xl border border-white/8 bg-[#10151E] p-3.5"
-                >
-                  <p className="text-xs font-bold text-white">{grupo.titulo}</p>
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {servidoresPorIdioma[grupo.key].map((prov) => (
-                      <a
-                        key={`${grupo.key}-${prov.id}`}
-                        href={prov.buildSearchHurl(queryEvento, evento)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#161D29] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
-                      >
-                        {prov.nombre}
-                        <ExternalLink className="h-3 w-3 text-zinc-400" />
-                      </a>
-                    ))}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {[
+                  { key: "ES", titulo: "Proveedores en Español (ES)" },
+                  { key: "AR", titulo: "Proveedores en Árabe (AR)" },
+                  { key: "EN", titulo: "Proveedores en Inglés (EN)" },
+                ].map((grupo) => (
+                  <div
+                    key={grupo.key}
+                    className="rounded-xl border border-white/8 bg-[#10151E] p-3.5"
+                  >
+                    <p className="text-xs font-bold text-white">{grupo.titulo}</p>
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {servidoresPorIdioma[grupo.key].map((prov) => (
+                        <a
+                          key={`${grupo.key}-${prov.id}`}
+                          href={prov.buildSearchHurl(queryEvento, evento)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#161D29] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
+                        >
+                          {prov.nombre}
+                          <ExternalLink className="h-3 w-3 text-zinc-400" />
+                        </a>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

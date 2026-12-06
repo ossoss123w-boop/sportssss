@@ -1,15 +1,27 @@
 const PLAYER_URL_HINT =
-  /(embed|player|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames)/i;
+  /(embed|player|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|pinkshooters|yalla-max)/i;
 
 const NOISE_URL_HINT =
   /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org)/i;
 
-const ARABIC_CLUB_ALIASES = {
+const ARABIC_TEAM_ALIASES = {
   "real madrid": ["ريال مدريد", "الريال"],
+  athletic: ["أتلتيك", "اتلتيك", "بيلباو", "بلباو"],
   barcelona: ["برشلونة", "البارسا"],
   atletico: ["أتلتيكو", "اتلتيكو"],
+  betis: ["بيتيس", "ريال بيتيس"],
   sevilla: ["إشبيلية", "اشبيلية"],
   valencia: ["فالنسيا"],
+  osasuna: ["أوساسونا", "اوساسونا"],
+  elche: ["إلتشي", "التشي"],
+  getafe: ["خيتافي"],
+  villarreal: ["فياريال"],
+  sociedad: ["سوسيداد", "ريال سوسيداد"],
+  girona: ["جيرونا"],
+  celta: ["سيلتا"],
+  mallorca: ["مايوركا"],
+  espanyol: ["إسبانيول", "اسبانيول"],
+  malaga: ["مالقا", "ملقة"],
   liverpool: ["ليفربول"],
   arsenal: ["أرسنال", "ارسنال"],
   chelsea: ["تشيلسي"],
@@ -17,27 +29,73 @@ const ARABIC_CLUB_ALIASES = {
   "manchester united": ["مانشستر يونايتد"],
   tottenham: ["توتنهام"],
   newcastle: ["نيوكاسل"],
+  sunderland: ["سندرلاند"],
+  everton: ["إيفرتون", "ايفرتون"],
+  fulham: ["فولهام"],
+  aston: ["أستون فيلا", "استون فيلا"],
+  brighton: ["برايتون"],
+  westham: ["وست هام"],
   bayern: ["بايرن"],
   dortmund: ["دورتموند"],
+  leverkusen: ["ليفركوزن"],
+  leipzig: ["لايبزيغ"],
   psg: ["باريس", "سان جيرمان"],
+  lyon: ["ليون", "أولمبيك ليون"],
+  troyes: ["تروا"],
+  marseille: ["مارسيليا"],
+  monaco: ["موناكو"],
   juventus: ["يوفنتوس"],
   milan: ["ميلان"],
   inter: ["إنتر", "انتر"],
   napoli: ["نابولي"],
   roma: ["روما"],
+  lazio: ["لاتسيو"],
+  atalanta: ["أتالانتا", "اتالانتا"],
+  torino: ["تورينو"],
+  genoa: ["جنوى"],
   wydad: ["الوداد"],
   raja: ["الرجاء"],
   far: ["الجيش الملكي"],
-  berkane: ["نهضة بركان"],
-  hassania: ["حسنية أكادير"],
+  berkane: ["نهضة بركان", "بركان"],
+  hassania: ["حسنية أكادير", "أكادير"],
   maghreb: ["المغرب الفاسي"],
   fath: ["الفتح الرباطي"],
+  safi: ["أولمبيك آسفي", "آسفي"],
   ahly: ["الأهلي"],
   zamalek: ["الزمالك"],
   hilal: ["الهلال"],
   nassr: ["النصر"],
   ittihad: ["الاتحاد"],
 };
+
+const STOP_TOKENS = new Set([
+  "vs",
+  "the",
+  "fc",
+  "cf",
+  "sc",
+  "ac",
+  "cd",
+  "ud",
+  "sd",
+  "rc",
+  "club",
+  "team",
+  "de",
+  "la",
+  "el",
+  "los",
+  "las",
+  "pro",
+  "league",
+  "cup",
+  "united",
+  "city",
+  "real",
+  "sport",
+  "sports",
+  "athletic",
+]);
 
 export function buildProxyUrl(targetUrl, referer = "") {
   const refParam = referer ? `&ref=${encodeURIComponent(referer)}` : "";
@@ -49,6 +107,20 @@ export function buildHlsUrl(m3u8Url, referer = "") {
   return `/api/hls?url=${encodeURIComponent(m3u8Url)}${refParam}`;
 }
 
+export function isCloudflareSafeUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (!["http:", "https:"].includes(u.protocol)) return false;
+    const port = u.port;
+    if (port && !["80", "443", "8080", "8443"].includes(port)) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createDirectHlsSource({
   providerMeta,
   m3u8Url,
@@ -56,6 +128,8 @@ export function createDirectHlsSource({
   canal = "",
   calidad = "1080p",
   idioma,
+  exacto = true,
+  verificado = false,
 }) {
   return {
     proveedorId: providerMeta.id,
@@ -67,6 +141,8 @@ export function createDirectHlsSource({
     referer: referer || providerMeta.origen,
     calidad,
     idioma: idioma || providerMeta.idiomaDefault || "EN",
+    exacto,
+    verificado,
   };
 }
 
@@ -84,7 +160,7 @@ function normalizeCandidateUrl(raw, baseUrl) {
   }
   try {
     const u = new URL(cleaned, baseUrl);
-    if (!["http:", "https:"].includes(u.protocol)) return null;
+    if (!isCloudflareSafeUrl(u.toString())) return null;
     return u.toString();
   } catch {
     return null;
@@ -108,25 +184,32 @@ export function detectQuality(contextText) {
 
 function detectLanguage(contextText, defaultLang = "EN") {
   if (
-    /\b(español|espanol|castellano|latino|esp|dsports|tyc|movistar|dazn|espndeportes|tudn|beinsportes|gol|futbollibre|pelotalibre|pirlotv|tarjetarojatv|rojadirecta)\b/i.test(
+    /\b(español|espanol|castellano|latino|esp|dsports|tyc|movistar|dazn|espndeportes|tudn|beinsportes|gol|futbollibre|pelotalibre|pirlotv|tarjetarojatv|rojadirecta|footunder)\b/i.test(
       contextText
     )
-  )
+  ) {
     return "ES";
+  }
   if (
-    /\b(árabe|arabe|arabic|arabia|bein|ssc|koora|yalla|alba|arryadia|alkass|blogssimo)\b|مباشر|العربية/i.test(
+    /\b(árabe|arabe|arabic|arabia|bein|ssc|koora|yalla|alba|arryadia|alkass|blogssimo|pinkshooters|shootinggames)\b|مباشر|العربية/i.test(
       contextText
     )
-  )
+  ) {
     return "AR";
-  if (/\b(english|inglés|ingles|eng|sky\s*sports|nbc\s*sports|cbs\s*sports)\b/i.test(contextText))
+  }
+  if (/\b(english|inglés|ingles|eng|sky\s*sports|nbc\s*sports|cbs\s*sports)\b/i.test(contextText)) {
     return "EN";
-  if (/\b(português|portugues|sportv|premiere)\b/i.test(contextText)) return "PT";
-  if (/\b(français|francais|canal\+)\b/i.test(contextText)) return "FR";
+  }
   return defaultLang;
 }
 
-export function extractEmbedSourcesFromHtml(html, pageUrl, providerMeta, canalLabel = "") {
+export function extractEmbedSourcesFromHtml(
+  html,
+  pageUrl,
+  providerMeta,
+  canalLabel = "",
+  exacto = true
+) {
   const results = [];
   const seen = new Set();
 
@@ -157,6 +240,8 @@ export function extractEmbedSourcesFromHtml(html, pageUrl, providerMeta, canalLa
         `${contextText} ${canalLabel} ${abs}`,
         providerMeta.idiomaDefault || "EN"
       ),
+      exacto,
+      verificado: false,
     });
   };
 
@@ -169,6 +254,19 @@ export function extractEmbedSourcesFromHtml(html, pageUrl, providerMeta, canalLa
   const videoFileRegex = /["'](https?:\/\/[^"'\s<>]+\.(?:mp4|webm)(?:\?[^"'\s<>]*)?)["']/gi;
   while ((match = videoFileRegex.exec(html)) !== null) {
     pushCandidate(match[1], "html5 1080p", "html5");
+  }
+
+  // Decode atob('...') embedded iframe/stream URLs (e.g. footunder.online/nplayer)
+  const atobRegex = /atob\(\s*["']([A-Za-z0-9+/=]{12,})["']\s*\)/gi;
+  while ((match = atobRegex.exec(html)) !== null) {
+    try {
+      const decoded = atob(match[1]).trim();
+      if (/^https?:\/\//i.test(decoded)) {
+        pushCandidate(decoded, "atob embed");
+      }
+    } catch {
+      // ignore invalid base64
+    }
   }
 
   const tagRegex =
@@ -190,54 +288,93 @@ export function extractEmbedSourcesFromHtml(html, pageUrl, providerMeta, canalLa
   return results.slice(0, 10);
 }
 
-export function tokenizeEvent(evento) {
-  const raw = [evento.local, evento.visitante, evento.liga]
-    .filter(Boolean)
-    .join(" ")
+function normalizeLatin(str = "") {
+  return String(str)
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
-  const latin = raw
-    .split(/[^a-z0-9]+/)
-    .filter(
-      (w) =>
-        w.length >= 3 &&
-        !["vs", "the", "fc", "cf", "club", "de", "la", "pro", "league", "united", "city"].includes(
-          w
-        )
-    );
-
-  const arabicExtras = [];
-  for (const [key, aliases] of Object.entries(ARABIC_CLUB_ALIASES)) {
-    if (raw.includes(key)) {
-      arabicExtras.push(...aliases);
-    }
-  }
-  return { latin, arabic: arabicExtras };
 }
 
-export function scoreTextAgainstEvent(text, evento) {
-  if (!text) return 0;
-  const hay = text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-  const { latin, arabic } = tokenizeEvent(evento);
-  let score = 0;
-  for (const tk of latin) {
-    if (hay.includes(tk)) score += 2;
+function buildSideMatchers(teamName = "") {
+  const norm = normalizeLatin(teamName);
+  const words = norm
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !STOP_TOKENS.has(w));
+  const rawTokens = norm.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+
+  const latin = words.length > 0 ? words : rawTokens;
+  const arabic = [];
+  for (const [key, aliases] of Object.entries(ARABIC_TEAM_ALIASES)) {
+    if (norm.includes(key)) {
+      arabic.push(...aliases);
+    }
   }
-  for (const ar of arabic) {
-    if (text.includes(ar)) score += 3;
+  return { latin, arabic };
+}
+
+function sideMatchesText(normText, rawText, matcher) {
+  for (const tk of matcher.latin) {
+    if (normText.includes(tk)) return true;
   }
-  return score;
+  for (const ar of matcher.arabic) {
+    if (rawText.includes(ar)) return true;
+  }
+  return false;
+}
+
+/**
+ * Strict match scoring: prevents wrong sports (e.g. Real Madrid Basketball vs Real Madrid Football)
+ * and prevents partial single-word overlaps on "vs" fixtures from matching unrelated games.
+ */
+export function scoreStrictEventMatch(text, evento) {
+  if (!text || !evento) return 0;
+  const norm = normalizeLatin(text);
+
+  // Sport mismatch guard
+  if (evento.deporte === "Futbol") {
+    if (/(baloncesto|basketball|liga endesa|nba|euroliga|euroleague|tenis|tennis|wta|atp|ufc|mma|f1|formula 1|motogp|nfl)/i.test(norm)) {
+      return 0;
+    }
+  } else if (evento.deporte === "Baloncesto") {
+    if (/(futbol|football|soccer|laliga|premier league|champions league|botola|ufc|mma|formula 1)/i.test(norm)) {
+      return 0;
+    }
+  } else if (evento.deporte === "MMA") {
+    if (/(futbol|football|soccer|laliga|premier|nba|baloncesto|formula 1)/i.test(norm)) {
+      return 0;
+    }
+  }
+
+  const localMatcher = buildSideMatchers(evento.local || "");
+  const visitanteMatcher = buildSideMatchers(evento.visitante || "");
+
+  if (evento.visitante) {
+    const hitLocal = sideMatchesText(norm, text, localMatcher);
+    const hitVisitante = sideMatchesText(norm, text, visitanteMatcher);
+    if (!hitLocal || !hitVisitante) {
+      return 0;
+    }
+    return 10;
+  }
+
+  // Single-subject event (F1 GP, UFC card, Golf tournament, Cycling race)
+  const soloTokens = [
+    ...localMatcher.latin,
+    ...buildSideMatchers(evento.liga || "").latin,
+  ];
+  let hits = 0;
+  for (const tk of new Set(soloTokens)) {
+    if (norm.includes(tk)) hits += 1;
+  }
+  if (hits >= 2) return hits * 3;
+  if (hits === 1 && (soloTokens.length === 1 || norm.includes(normalizeLatin(evento.local || "")))) {
+    return 4;
+  }
+  return 0;
 }
 
 function findMatchingEventLinks(html, baseUrl, evento) {
-  const { latin, arabic } = tokenizeEvent(evento);
-  if (latin.length === 0 && arabic.length === 0) return [];
-
-  const anchorRegex = /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const anchorRegex = /<a\b[^>]*href\s*=\s*["']([^"']+)["']([^>]*)>([\s\S]*?)<\/a>/gi;
   const scored = [];
   const seen = new Set();
   let match;
@@ -245,15 +382,18 @@ function findMatchingEventLinks(html, baseUrl, evento) {
   while ((match = anchorRegex.exec(html)) !== null) {
     const href = normalizeCandidateUrl(match[1], baseUrl);
     if (!href || seen.has(href) || NOISE_URL_HINT.test(href) || href === baseUrl) continue;
-    const text = match[2].replace(/<[^>]+>/g, " ").trim();
-    const hits = scoreTextAgainstEvent(`${text} ${href}`, evento);
-    if (hits > 0) {
+    const attrs = match[2] || "";
+    const aria = (attrs.match(/aria-label\s*=\s*["']([^"']+)["']/i) || [])[1] || "";
+    const innerText = match[3].replace(/<[^>]+>/g, " ").trim();
+    const label = `${aria} ${innerText} ${href}`.trim();
+    const score = scoreStrictEventMatch(label, evento);
+    if (score > 0) {
       seen.add(href);
-      scored.push({ href, hits });
+      scored.push({ href, score });
     }
   }
 
-  scored.sort((a, b) => b.hits - a.hits);
+  scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, 4).map((s) => s.href);
 }
 
@@ -262,13 +402,14 @@ export async function unwrapUrlToHls(
   referer,
   providerMeta,
   canalLabel = "",
-  calidadHint = "1080p"
+  calidadHint = "1080p",
+  exacto = true
 ) {
   const results = [];
   const seen = new Set();
 
   const walk = async (url, ref, depth = 0) => {
-    if (!url || seen.has(url) || depth > 2) return;
+    if (!url || seen.has(url) || depth > 3 || !isCloudflareSafeUrl(url)) return;
     seen.add(url);
 
     if (/\.m3u8(\?|$)/i.test(url)) {
@@ -280,6 +421,8 @@ export async function unwrapUrlToHls(
           canal: canalLabel || providerMeta.nombre,
           calidad: calidadHint,
           idioma: providerMeta.idiomaDefault,
+          exacto,
+          verificado: false,
         })
       );
       return;
@@ -289,26 +432,110 @@ export async function unwrapUrlToHls(
       const resp = await fetch(buildProxyUrl(url, ref || providerMeta.origen));
       if (!resp.ok) return;
       const html = await resp.text();
-      const found = extractEmbedSourcesFromHtml(html, url, providerMeta, canalLabel);
-      for (const s of found) {
-        if (s.tipo === "hls" || s.tipo === "html5") {
-          results.push(s);
-        } else if (depth < 2) {
-          await walk(s.rawUrl, url, depth + 1);
-        }
+      const found = extractEmbedSourcesFromHtml(html, url, providerMeta, canalLabel, exacto);
+      const directMedia = found.filter((s) => s.tipo === "hls" || s.tipo === "html5");
+      for (const s of directMedia) {
+        results.push(s);
       }
-      if (results.length === 0) {
-        for (const s of found.filter((x) => x.tipo === "iframe").slice(0, 2)) {
-          results.push(s);
+
+      if (directMedia.length === 0) {
+        const iframes = found.filter((s) => s.tipo === "iframe").slice(0, 2);
+        if (depth < 3 && iframes.length > 0) {
+          for (const ifr of iframes) {
+            await walk(ifr.rawUrl, url, depth + 1);
+          }
+        }
+        // Keep clean deepest embed iframe as exact-match fallback
+        if (results.length === 0 && iframes.length > 0) {
+          results.push(iframes[0]);
+        } else if (results.length === 0 && depth > 0) {
+          results.push({
+            proveedorId: providerMeta.id,
+            proveedor: providerMeta.nombre,
+            canal: canalLabel || providerMeta.nombre,
+            tipo: "iframe",
+            url,
+            rawUrl: url,
+            referer: ref || providerMeta.origen,
+            calidad: calidadHint,
+            idioma: providerMeta.idiomaDefault || "EN",
+            exacto,
+            verificado: false,
+          });
         }
       }
     } catch {
-      // ignore failed unwrap
+      // ignore unwrap failure
     }
   };
 
   await walk(targetUrl, referer, 0);
   return results;
+}
+
+/**
+ * Fast pre-flight verification through the actual /api/hls + /api/proxy path.
+ * Catches Cloudflare Worker 403/502/IP-blocked manifests and unreachable segments in <=3.5s.
+ */
+export async function probeHlsSource(source) {
+  if (!source || source.tipo !== "hls") return source;
+  try {
+    const resp = await fetch(source.url, { signal: AbortSignal.timeout(3500) });
+    if (!resp.ok) return { ...source, verificado: false };
+    const manifest = await resp.text();
+    if (!manifest.includes("#EXTM3U")) return { ...source, verificado: false };
+
+    const lines = manifest
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#"));
+
+    if (lines.length === 0) return { ...source, verificado: false };
+
+    const firstUri = lines[0];
+    if (firstUri.startsWith("/api/hls")) {
+      const varResp = await fetch(firstUri, { signal: AbortSignal.timeout(3500) });
+      if (!varResp.ok) return { ...source, verificado: false };
+      const varText = await varResp.text();
+      if (!varText.includes("#EXTM3U")) return { ...source, verificado: false };
+      const segLine = varText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l && !l.startsWith("#"));
+      if (segLine && segLine.startsWith("/api/proxy")) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 3500);
+        try {
+          const segResp = await fetch(segLine, { signal: ctrl.signal });
+          clearTimeout(timer);
+          ctrl.abort();
+          return { ...source, verificado: segResp.ok };
+        } catch {
+          clearTimeout(timer);
+          return { ...source, verificado: false };
+        }
+      }
+      return { ...source, verificado: true };
+    }
+
+    if (firstUri.startsWith("/api/proxy")) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3500);
+      try {
+        const segResp = await fetch(firstUri, { signal: ctrl.signal });
+        clearTimeout(timer);
+        ctrl.abort();
+        return { ...source, verificado: segResp.ok };
+      } catch {
+        clearTimeout(timer);
+        return { ...source, verificado: false };
+      }
+    }
+
+    return { ...source, verificado: true };
+  } catch {
+    return { ...source, verificado: false };
+  }
 }
 
 export async function resolverFuente(evento, providerMeta, searchUrls) {
@@ -319,36 +546,12 @@ export async function resolverFuente(evento, providerMeta, searchUrls) {
 
   const aggregated = [];
   const seenUrls = new Set();
-  const MAX_SOURCES = 10;
+  const MAX_SOURCES = 8;
 
   const pushUnique = (src) => {
     if (!seenUrls.has(src.rawUrl) && aggregated.length < MAX_SOURCES) {
       seenUrls.add(src.rawUrl);
       aggregated.push(src);
-    }
-  };
-
-  const unwrapEmbedForHls = async (iframeSrc, depth = 0) => {
-    if (iframeSrc.tipo !== "iframe" || depth >= 2 || aggregated.length >= MAX_SOURCES) return;
-    try {
-      const embResp = await fetch(buildProxyUrl(iframeSrc.rawUrl, iframeSrc.referer));
-      if (!embResp.ok) return;
-      const embHtml = await embResp.text();
-      const innerList = extractEmbedSourcesFromHtml(
-        embHtml,
-        iframeSrc.rawUrl,
-        providerMeta,
-        iframeSrc.canal
-      );
-      for (const inner of innerList) {
-        if (inner.tipo === "hls" || inner.tipo === "html5") {
-          pushUnique(inner);
-        } else if (depth === 0) {
-          await unwrapEmbedForHls(inner, depth + 1);
-        }
-      }
-    } catch {
-      // ignore embed unwrap failure
     }
   };
 
@@ -359,30 +562,38 @@ export async function resolverFuente(evento, providerMeta, searchUrls) {
       if (!resp.ok) continue;
       const html = await resp.text();
 
-      const direct = extractEmbedSourcesFromHtml(html, pageUrl, providerMeta);
-      for (const src of direct) {
-        pushUnique(src);
-      }
-      for (const src of direct.filter((s) => s.tipo === "iframe").slice(0, 3)) {
+      // Strict matching: only follow anchor links on the schedule page that match BOTH teams/event!
+      const eventLinks = findMatchingEventLinks(html, pageUrl, evento);
+      for (const evLink of eventLinks) {
         if (aggregated.length >= MAX_SOURCES) break;
-        await unwrapEmbedForHls(src, 0);
+        const unwrapped = await unwrapUrlToHls(
+          evLink,
+          pageUrl,
+          providerMeta,
+          providerMeta.nombre,
+          "1080p",
+          true
+        );
+        for (const s of unwrapped) {
+          pushUnique(s);
+        }
       }
 
-      if (aggregated.length < 4) {
-        const eventLinks = findMatchingEventLinks(html, pageUrl, evento);
-        for (const evLink of eventLinks) {
-          if (aggregated.length >= MAX_SOURCES) break;
-          const evResp = await fetch(buildProxyUrl(evLink, pageUrl));
-          if (!evResp.ok) continue;
-          const evHtml = await evResp.text();
-          const evSources = extractEmbedSourcesFromHtml(evHtml, evLink, providerMeta);
-          for (const src of evSources) {
-            pushUnique(src);
-          }
-          for (const src of evSources.filter((s) => s.tipo === "iframe").slice(0, 3)) {
-            if (aggregated.length >= MAX_SOURCES) break;
-            await unwrapEmbedForHls(src, 0);
-          }
+      // Only extract direct iframes/m3u8 on the page itself if the page URL or title itself matches the event
+      const pageTitleMatch = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "";
+      if (
+        aggregated.length === 0 &&
+        scoreStrictEventMatch(`${pageTitleMatch} ${pageUrl}`, evento) > 0
+      ) {
+        const direct = extractEmbedSourcesFromHtml(
+          html,
+          pageUrl,
+          providerMeta,
+          providerMeta.nombre,
+          true
+        );
+        for (const src of direct) {
+          pushUnique(src);
         }
       }
     } catch {

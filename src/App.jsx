@@ -16,6 +16,7 @@ import {
   porDeporte,
 } from "./providers/index.js";
 import { cargarEventosDeportivos } from "./services/sportsData.js";
+import { TV_CHANNELS_24_7, resolverCanalTv24 } from "./services/tvChannels.js";
 import StreamModal from "./components/StreamModal.jsx";
 import heroStadiumImg from "./assets/images/hero_stadium_spotlight_1796469597991.jpg";
 import footballArenaImg from "./assets/images/card_football_arena_1796469599551.jpg";
@@ -320,6 +321,7 @@ export default function App() {
   const [eventoModal, setEventoModal] = useState(null);
   const [fuentesModal, setFuentesModal] = useState([]);
   const [extrayendoFuentes, setExtrayendoFuentes] = useState(false);
+  const [canalIdiomaFiltro, setCanalIdiomaFiltro] = useState("ALL");
 
   const carruselRef = useRef(null);
 
@@ -450,6 +452,33 @@ export default function App() {
     }
   }, []);
 
+  const abrirCanalTv24 = useCallback(async (canal) => {
+    if (!canal) return;
+    const pseudoEvento = {
+      id: canal.id,
+      deporte: "Futbol",
+      liga: `${canal.categoria} · Canal TV 24/7`,
+      local: canal.nombre,
+      visitante: "",
+      estado: "EN DIRECTO",
+      esCanalTv: true,
+    };
+    setEventoModal(pseudoEvento);
+    setFuentesModal([]);
+    setExtrayendoFuentes(true);
+    try {
+      const fuentes = await resolverCanalTv24(canal);
+      setFuentesModal(fuentes);
+    } finally {
+      setExtrayendoFuentes(false);
+    }
+  }, []);
+
+  const canalesTvFiltrados = useMemo(() => {
+    if (canalIdiomaFiltro === "ALL") return TV_CHANNELS_24_7;
+    return TV_CHANNELS_24_7.filter((c) => c.idioma === canalIdiomaFiltro);
+  }, [canalIdiomaFiltro]);
+
   const proveedoresManuales = useMemo(() => {
     return porDeporte(categoriaActiva).slice(0, 3);
   }, [categoriaActiva]);
@@ -517,6 +546,12 @@ export default function App() {
               className="shrink-0 whitespace-nowrap transition-colors hover:text-white"
             >
               Programación
+            </a>
+            <a
+              href="#canales-tv"
+              className="shrink-0 whitespace-nowrap transition-colors hover:text-white"
+            >
+              Canales TV
             </a>
             <a
               href="#proveedores"
@@ -962,7 +997,78 @@ export default function App() {
           )}
         </section>
 
-        {/* Section 3: Integrated Providers Directory */}
+        {/* Section 3: Dedicated 24/7 Sports TV Channels (Separate from Match Modals) */}
+        <section
+          id="canales-tv"
+          className="border-t border-white/8 bg-[#080B11] py-10"
+        >
+          <div className="mx-auto max-w-7xl px-4 sm:px-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="font-display text-2xl font-bold tracking-tight text-white">
+                  Canales TV 24/7 en directo
+                </h2>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Emisión continua por canal oficial o deportivo aparte de la programación por partido
+                </p>
+              </div>
+
+              <div
+                role="group"
+                aria-label="Filtrar canales TV por idioma"
+                className="flex flex-wrap items-center gap-1 rounded-lg border border-white/8 bg-[#10151E] p-1"
+              >
+                {[
+                  { id: "ALL", label: `Todos (${TV_CHANNELS_24_7.length})` },
+                  { id: "ES", label: "Español" },
+                  { id: "AR", label: "Árabe" },
+                  { id: "EN", label: "Inglés" },
+                ].map((tab) => {
+                  const activo = canalIdiomaFiltro === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setCanalIdiomaFiltro(tab.id)}
+                      className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                        activo
+                          ? "bg-white text-zinc-950"
+                          : "text-zinc-300 hover:text-white"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {canalesTvFiltrados.map((canal) => (
+                <button
+                  key={canal.id}
+                  type="button"
+                  onClick={() => abrirCanalTv24(canal)}
+                  className="group flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#10151E] p-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#141B27]"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-white group-hover:text-emerald-400">
+                      {canal.nombre}
+                    </p>
+                    <p className="mt-1 truncate text-xs text-zinc-400 tabular-nums">
+                      {canal.categoria} · {canal.calidad} · {canal.idioma}
+                    </p>
+                  </div>
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#161D29] text-white transition-colors group-hover:border-white group-hover:bg-white group-hover:text-zinc-950">
+                    <Play className="h-4 w-4 fill-current" />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Section 4: Integrated Providers Directory */}
         <section
           id="proveedores"
           className="border-t border-white/8 bg-[#090D14] py-10"

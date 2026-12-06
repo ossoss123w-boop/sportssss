@@ -1,11 +1,8 @@
 import pelotaLibre from "./pelota-libre.js";
 import futbolLibre from "./futbol-libre.js";
-import teledeporteHd from "./teledeporte-hd.js";
 import rojadirecta from "./rojadirecta.js";
 import pirlotv from "./pirlotv.js";
 import tarjetarojatv from "./tarjetarojatv.js";
-import beinArabiaHd from "./bein-arabia-hd.js";
-import arryadiaMaroc from "./arryadia-maroc.js";
 import yallaShoot from "./yalla-shoot.js";
 import kooralive from "./kooralive.js";
 import kora4live from "./kora4live.js";
@@ -22,16 +19,14 @@ import daddylive from "./daddylive.js";
 import totalsportek from "./totalsportek.js";
 import sportlemon from "./sportlemon.js";
 import tizCycling from "./tiz-cycling.js";
+import { probeHlsSource } from "./_extractor.js";
 
 export const PROVEEDORES = [
   pelotaLibre,
   futbolLibre,
-  teledeporteHd,
   rojadirecta,
   pirlotv,
   tarjetarojatv,
-  beinArabiaHd,
-  arryadiaMaroc,
   yallaShoot,
   kooralive,
   kora4live,
@@ -92,10 +87,12 @@ export function porDeporte(deporte) {
   );
 }
 
-function rankTipo(tipo) {
-  if (tipo === "hls") return 0;
-  if (tipo === "html5") return 1;
-  return 2;
+function rankFuente(src) {
+  const isMedia = src.tipo === "hls" || src.tipo === "html5";
+  if (isMedia && src.verificado) return 0;
+  if (src.tipo === "iframe") return 1;
+  if (isMedia) return 2;
+  return 3;
 }
 
 function rankCalidad(calidad = "HD") {
@@ -127,9 +124,29 @@ export async function buscarFuentesEvento(evento) {
     }
   }
 
+  // Probe top HLS candidates via /api/hls so verified HTML5 streams rank first
+  // and Cloudflare-blocked HLS streams don't spin ahead of exact-match embeds
+  const hlsIndices = [];
+  fuentes.forEach((f, idx) => {
+    if (f.tipo === "hls" && hlsIndices.length < 12) {
+      hlsIndices.push(idx);
+    }
+  });
+
+  if (hlsIndices.length > 0) {
+    const probes = await Promise.allSettled(
+      hlsIndices.map((idx) => probeHlsSource(fuentes[idx]))
+    );
+    probes.forEach((res, i) => {
+      if (res.status === "fulfilled" && res.value) {
+        fuentes[hlsIndices[i]] = res.value;
+      }
+    });
+  }
+
   fuentes.sort((a, b) => {
-    const tipoDiff = rankTipo(a.tipo) - rankTipo(b.tipo);
-    if (tipoDiff !== 0) return tipoDiff;
+    const tierDiff = rankFuente(a) - rankFuente(b);
+    if (tierDiff !== 0) return tierDiff;
     return rankCalidad(a.calidad) - rankCalidad(b.calidad);
   });
 

@@ -1,6 +1,6 @@
 import {
   buildProxyUrl,
-  scoreTextAgainstEvent,
+  scoreStrictEventMatch,
   unwrapUrlToHls,
 } from "./_extractor.js";
 
@@ -36,28 +36,18 @@ const provider = {
       const items = Array.isArray(json?.data) ? json.data : [];
       if (items.length === 0) return [];
 
+      // Strict exact match ONLY — never fall back to unrelated fixtures!
       const ranked = items
         .map((item) => {
           const desc = item?.attributes?.diary_description || "";
-          let score = scoreTextAgainstEvent(desc, evento);
-          if (evento.deporte === "Futbol" && /(laliga|premier|champions|serie a|bundesliga|ligue 1|libertadores)/i.test(desc)) {
-            score += 1;
-          }
-          if (evento.deporte === "Motor" && /(formula|f1|motogp|indy|nascar)/i.test(desc)) {
-            score += 4;
-          }
-          if (evento.deporte === "Baloncesto" && /(nba|acb|endesa|euroliga|baloncesto)/i.test(desc)) {
-            score += 4;
-          }
-          if (evento.deporte === "MMA" && /(ufc|mma|boxeo|boxing)/i.test(desc)) {
-            score += 4;
-          }
-          return { item, score };
+          return { item, score: scoreStrictEventMatch(desc, evento) };
         })
         .filter((x) => x.score > 0)
         .sort((a, b) => b.score - a.score);
 
-      const picks = (ranked.length > 0 ? ranked : items.slice(0, 2).map((item) => ({ item })))
+      if (ranked.length === 0) return [];
+
+      const picks = ranked
         .slice(0, 2)
         .flatMap((entry) => {
           const embeds = entry.item?.attributes?.embeds?.data || [];
@@ -79,7 +69,7 @@ const provider = {
 
       const resolved = await Promise.allSettled(
         deduped.slice(0, 6).map((p) =>
-          unwrapUrlToHls(p.url, this.origen, this, p.canal, "1080p")
+          unwrapUrlToHls(p.url, this.origen, this, p.canal, "1080p", true)
         )
       );
 
@@ -90,7 +80,7 @@ const provider = {
         for (const s of r.value) {
           if (!seenRaw.has(s.rawUrl)) {
             seenRaw.add(s.rawUrl);
-            out.push({ ...s, idioma: "ES" });
+            out.push({ ...s, idioma: "ES", exacto: true });
           }
         }
       }
