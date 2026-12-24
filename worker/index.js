@@ -126,17 +126,59 @@ const ALLOWED_HOSTS = [
   "live-cycling-tiz.stream",
   "streameastcoast.com",
   "sportsframe.me",
-  // CDNs y hosts oficiales de los canales TV 24/7 (src/services/tvChannels.js)
+  // Nuevos proveedores, embeds y mirrors verificados (ES / AR / EN)
+  "adstrim.quest",
+  "soccer-player-3463.pages.dev",
+  "futbolenvivo.cfd",
+  "futbollibrehd.org",
+  "koora-live.tv",
+  "shoot-yalla.com",
+  "koora.city",
+  "yallakhaleej.online",
+  "pinkshooters.com",
+  "buffstream.io",
+  "kingdome.top",
+  "1fora.com",
+  "xstream.st",
+  "embdlol.st",
+  "streamec.st",
+  "rigiy.st",
+  "footybite.info.pl",
+  "mlbbox.me",
+  "ppvfree.website",
+  "ronaldo7.io",
+  "cricstreamstv.tv",
+  "ecrackstreams.me",
+  "crackstreams.so",
+  "olympicstreams.io",
+  "strm-api.org",
+  "streameast24.app",
+  "streameast-24.com",
+  "streameasthd.app",
+  "albaadani.com",
+  // CDNs y hosts oficiales (y sus saltos de redirección) de los canales TV 24/7 (src/services/tvChannels.js)
   "amagi.tv",
   "dc1644a9jazgj.cloudfront.net",
   "d3b6q2ou5kp8ke.cloudfront.net",
-  "live-manifest.production-public.tubi.io",
+  "d11k1mnrgfposz.cloudfront.net",
+  "d36r8jifhgsk5j.cloudfront.net",
+  "production-public.tubi.io",
+  "aegis-cloudfront.tubi.video",
   "d63fabad.wurl.com",
+  "6c849fb3.wurl.com",
+  "af7a8b4e.wurl.com",
   "886bd3fbc782459f8de7555d32d7e9ce.mediatailor.us-west-2.amazonaws.com",
   "directes-tv-int.3catdirectes.cat",
+  "rtvelivestream.rtve.es",
+  "rmtv.akamaized.net",
+  "jmp2.uk",
+  "pluto.tv",
   "kwtspta.cdn.mangomolo.com",
   "kwtsplta.cdn.mangomolo.com",
   "partneta.cdn.mgmlcdn.com",
+  "partwota.cdn.mgmlcdn.com",
+  "jrtv-live.ercdn.net",
+  "andam.uk",
   "imn-live.esite-lab.com",
   "5c7b683162943.streamlock.net",
   "shootinggames1.com",
@@ -145,17 +187,19 @@ const ALLOWED_HOSTS = [
 ];
 
 /**
- * Los 22 adaptadores actuales del proyecto (máximo 35 URLs por ejecución de Cron).
+ * Los 26 adaptadores actuales del proyecto (máximo 35 URLs por ejecución de Cron).
  * scheduled() salta automáticamente cualquier entrada con "TODO" o sin URL http(s) válida.
  */
 const HEALTH_TARGETS = [
   // APIs JSON / Endpoints directos
   { id: "ppv-st", healthUrl: "https://api.ppv.st/api/streams" },
+  { id: "adstrim", healthUrl: "https://adstrim.quest/api/matches" },
   { id: "pelota-libre", healthUrl: "https://api.wqxag.com/diaries.json" },
   { id: "tarjetarojatv", healthUrl: "https://www.tarjetarojatv.center/agendarojatx.json" },
 
   // Adaptadores en Español
   { id: "futbol-libre", healthUrl: "https://futbollibrehoy.org/" },
+  { id: "futbolenvivo", healthUrl: "https://futbollibreaqui.org/" },
   { id: "rojadirecta", healthUrl: "https://rojadirectatv.icu/" },
   { id: "pirlotv", healthUrl: "https://pirlo.store/" },
 
@@ -164,6 +208,8 @@ const HEALTH_TARGETS = [
   { id: "kooralive", healthUrl: "https://yallalive.st/today-matches/" },
   { id: "kora4live", healthUrl: "https://kora4live.com/today-matches/" },
   { id: "bein-match", healthUrl: "https://hdbeinmatch.com/" },
+  { id: "koora-live-tv", healthUrl: "https://koora-live.tv/" },
+  { id: "yalla-koora-arabia", healthUrl: "https://yallakhaleej.online/" },
 
   // Adaptadores en Inglés / Global
   { id: "daddylive", healthUrl: "https://thedaddy.pk/" },
@@ -203,7 +249,7 @@ const BYPASS_CDN_HOSTS = new Set([
 
 // Dominios de publicidad/popunder/rastreo para filtrar por URL corta (sin regex globales)
 const AD_SCRIPT_URL_RE =
-  /(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
+  /(?:aclib|acscdn\.com|czernik\.org|marksdespitelinear\.com|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
 
 // Tokens breves para neutralizar scripts inline de popunders en HTMLRewriter
 const AD_INLINE_TOKEN_RE =
@@ -855,7 +901,7 @@ var PROXY_SEGMENTS=${safeProxySegments};
 var SEGMENT_RE=/\\.(?:ts|m4s|aac|mp4|cmfv|cmfa)(?:$|\\?|#)/i;
 var PLAYLIST_RE=/\\.m3u8(?:$|\\?|#)/i;
 var BYPASS_RE=/(?:challenges\\.cloudflare\\.com|fonts\\.googleapis\\.com|fonts\\.gstatic\\.com|cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com)/i;
-var AD_URL_RE=/(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\\.com|magsrv\\.com|onclickalgo\\.com|popunder\\.net|tsyndicate\\.com|trafficjunky\\.net|trafficstars\\.com|ero-advertising|popmyads|bidgear|adnxs\\.com|wyylde|top-vpn|capitalhospitals\\.org|imasdk\\.googleapis\\.com|pubads\\.g\\.doubleclick|betteradsystem|a-ads\\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\\.ai|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|taboola\\.com|outbrain\\.com)/i;
+var AD_URL_RE=/(?:aclib|acscdn\\.com|czernik\\.org|marksdespitelinear\\.com|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\\.com|magsrv\\.com|onclickalgo\\.com|popunder\\.net|tsyndicate\\.com|trafficjunky\\.net|trafficstars\\.com|ero-advertising|popmyads|bidgear|adnxs\\.com|wyylde|top-vpn|capitalhospitals\\.org|imasdk\\.googleapis\\.com|pubads\\.g\\.doubleclick|betteradsystem|a-ads\\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\\.ai|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|taboola\\.com|outbrain\\.com)/i;
 var POP_FN_RE=/(?:window\\.open|_blank|popunder|runPop|aclib|popads|exoclick|top\\.location|parent\\.location|clickCount|click_count|popCount|adCount|openTab|newTab)/i;
 var discoveredHls={};
 function notifyHlsDiscovered(absUrl){

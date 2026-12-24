@@ -12,6 +12,7 @@ const provider = {
   async buscar(evento, options = {}) {
     return resolverFuente(evento, this, [
       "https://pirlo.store/",
+      "https://tarjetaroja.info/",
       "https://pelotalibretv.nl/",
     ], options);
   },

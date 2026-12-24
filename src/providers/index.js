@@ -20,13 +20,19 @@ import totalsportek from "./totalsportek.js";
 import sportlemon from "./sportlemon.js";
 import tizCycling from "./tiz-cycling.js";
 import ppvSt from "./ppv-st.js";
+import adstrim from "./adstrim.js";
+import futbolenvivo from "./futbolenvivo.js";
+import kooraLiveTv from "./koora-live-tv.js";
+import yallaKooraArabia from "./yalla-koora-arabia.js";
 import { probeHlsSource } from "./_extractor.js";
 import { fetchProviderRanking } from "../utils/network.js";
 
 export const PROVEEDORES = [
   ppvSt,
+  adstrim,
   pelotaLibre,
   futbolLibre,
+  futbolenvivo,
   rojadirecta,
   pirlotv,
   tarjetarojatv,
@@ -34,6 +40,8 @@ export const PROVEEDORES = [
   kooralive,
   kora4live,
   beinMatch,
+  kooraLiveTv,
+  yallaKooraArabia,
   fawanews,
   sportsurge,
   streameast,
@@ -121,17 +129,20 @@ function rankCalidad(src) {
 }
 
 function rankProveedor1080(proveedorId = "") {
-  if (proveedorId === "ppv-st") return 0;
+  if (proveedorId === "ppv-st" || proveedorId === "adstrim") return 0;
   if (
     proveedorId === "tarjetarojatv" ||
     proveedorId === "pelota-libre" ||
     proveedorId === "futbol-libre" ||
+    proveedorId === "futbolenvivo" ||
     proveedorId === "rojadirecta" ||
     proveedorId === "pirlotv" ||
     proveedorId === "yalla-shoot" ||
     proveedorId === "kooralive" ||
     proveedorId === "kora4live" ||
-    proveedorId === "bein-match"
+    proveedorId === "bein-match" ||
+    proveedorId === "koora-live-tv" ||
+    proveedorId === "yalla-koora-arabia"
   ) {
     return 1;
   }
@@ -218,15 +229,19 @@ function sortFuentesList(fuentes) {
 const FAST_PRIORITY_IDS = new Set([
   "daddylive",
   "ppv-st",
+  "adstrim",
   "tarjetarojatv",
   "pelota-libre",
   "futbol-libre",
+  "futbolenvivo",
   "rojadirecta",
   "pirlotv",
   "yalla-shoot",
   "kooralive",
   "kora4live",
   "bein-match",
+  "koora-live-tv",
+  "yalla-koora-arabia",
 ]);
 
 export async function buscarFuentesEvento(evento, options = {}) {
@@ -279,7 +294,7 @@ export async function buscarFuentesEvento(evento, options = {}) {
   };
 
   // 2 oleadas rápidas con streaming en vivo según responde cada proveedor (~1-3 s los primeros)
-  const WAVE_SIZE = 11;
+  const WAVE_SIZE = 13;
   for (let i = 0; i < candidatos.length; i += WAVE_SIZE) {
     if (signal?.aborted) return [];
     const wave = candidatos.slice(i, i + WAVE_SIZE);

@@ -62,6 +62,12 @@ body.lite-mode {
 }
 
 /* Contorno de foco de alto contraste para mando a distancia (sin recortes en contain: layout paint) */
+.tv-mode [data-focusable],
+.lite-mode [data-focusable] {
+  scroll-margin-top: 84px;
+  scroll-margin-bottom: 32px;
+}
+
 .tv-mode [data-focusable]:focus,
 .tv-mode [data-focusable]:focus-visible,
 .tv-mode button:focus-visible,

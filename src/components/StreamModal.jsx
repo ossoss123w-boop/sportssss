@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Loader2,
   Maximize2,
+  Minimize2,
   Pause,
   PictureInPicture2,
   Play,
@@ -76,6 +79,9 @@ export default function StreamModal({
   fuentes = [],
   cargando = false,
   rejectedHosts = [],
+  modoTv = false,
+  onPrevChannel = null,
+  onNextChannel = null,
   onRejectedHost,
   onClose,
   onRetry,
@@ -100,12 +106,17 @@ export default function StreamModal({
   const [demotedPromotedKeys, setDemotedPromotedKeys] = useState(() => new Set());
   const [iframeReloadKey, setIframeReloadKey] = useState(0);
   const [resolucionEnVivo, setResolucionEnVivo] = useState("");
+  const [enPantallaCompleta, setEnPantallaCompleta] = useState(false);
+  const [tvOsdVisible, setTvOsdVisible] = useState(true);
 
+  const playerContainerRef = useRef(null);
   const videoRef = useRef(null);
   const iframeRef = useRef(null);
   const hlsRef = useRef(null);
   const watchdogRef = useRef(null);
   const iframeTimerRef = useRef(null);
+  const osdTimerRef = useRef(null);
+  const autoFullscreenDoneRef = useRef(false);
 
   const limpiarWatchdog = useCallback(() => {
     if (watchdogRef.current) {
@@ -152,10 +163,47 @@ export default function StreamModal({
     }
   }, [limpiarIframeTimer, limpiarWatchdog]);
 
+  const wakeTvOsd = useCallback(() => {
+    setTvOsdVisible(true);
+    if (osdTimerRef.current) {
+      clearTimeout(osdTimerRef.current);
+      osdTimerRef.current = null;
+    }
+    osdTimerRef.current = setTimeout(() => {
+      setTvOsdVisible(false);
+    }, 6000);
+  }, []);
+
   const handleClose = useCallback(() => {
+    if (osdTimerRef.current) {
+      clearTimeout(osdTimerRef.current);
+      osdTimerRef.current = null;
+    }
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
     liberarRecursosMedia();
     onClose?.();
   }, [liberarRecursosMedia, onClose]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    const onFsChange = () => {
+      const isFs = Boolean(document.fullscreenElement);
+      setEnPantallaCompleta(isFs);
+      wakeTvOsd();
+      if (isFs && playerContainerRef.current) {
+        requestAnimationFrame(() => {
+          const btn = playerContainerRef.current?.querySelector(
+            '[data-tv-osd-first="true"], [data-focusable="true"]'
+          );
+          btn?.focus?.({ preventScroll: true });
+        });
+      }
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, [wakeTvOsd]);
 
   useEffect(() => {
     setIdiomaActivo("ALL");
@@ -175,9 +223,11 @@ export default function StreamModal({
     setPromotedHls(null);
     setDemotedPromotedKeys(new Set());
     setResolucionEnVivo("");
+    autoFullscreenDoneRef.current = false;
+    wakeTvOsd();
     limpiarWatchdog();
     limpiarIframeTimer();
-  }, [evento?.id, limpiarIframeTimer, limpiarWatchdog]);
+  }, [evento?.id, limpiarIframeTimer, limpiarWatchdog, wakeTvOsd]);
 
   // Limpieza al desmontar (las teclas Escape/Backspace/461/10009 las gestiona tv-nav.js)
   useEffect(() => {
@@ -681,38 +731,117 @@ export default function StreamModal({
     onRejectedHost,
   ]);
 
-  // Conectar botones multimedia y cambio de canal/servidor del mando Smart TV
+  const toggleFullscreen = useCallback(() => {
+    const target = playerContainerRef.current || videoRef.current;
+    if (!target) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      target.requestFullscreen?.().catch(() => {});
+    }
+    wakeTvOsd();
+  }, [wakeTvOsd]);
+
+  // En Modo TV, pasar automáticamente a pantalla completa al tener señal lista
+  useEffect(() => {
+    if (!modoTv || !evento || !fuenteActiva || autoFullscreenDoneRef.current) {
+      return;
+    }
+    autoFullscreenDoneRef.current = true;
+    const container = playerContainerRef.current;
+    if (container && !document.fullscreenElement && typeof container.requestFullscreen === "function") {
+      container.requestFullscreen().catch(() => {
+        // Algunos navegadores bloquean fullscreen automático si pasó el gesto inicial; el botón OSD permite 1 clic OK
+      });
+    }
+    wakeTvOsd();
+  }, [evento, fuenteActiva, modoTv, wakeTvOsd]);
+
+  const togglePlayPause = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      video.play().catch(() => {});
+      setReproduciendo(true);
+    } else {
+      limpiarWatchdog();
+      video.pause();
+      setReproduciendo(false);
+    }
+    wakeTvOsd();
+  }, [limpiarWatchdog, wakeTvOsd]);
+
+  const toggleMute = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = !video.muted;
+    setSilenciado(video.muted);
+    wakeTvOsd();
+  }, [wakeTvOsd]);
+
+  const irAnteriorFuenteOCanal = useCallback(() => {
+    wakeTvOsd();
+    if (fuentesFiltradas.length > 1) {
+      setAutoSkipAviso("");
+      setIndiceActivo((prev) => (prev - 1 + fuentesFiltradas.length) % fuentesFiltradas.length);
+      return;
+    }
+    if (evento?.esCanalTv && onPrevChannel) {
+      onPrevChannel();
+    }
+  }, [evento?.esCanalTv, fuentesFiltradas.length, onPrevChannel, wakeTvOsd]);
+
+  const irSiguienteFuenteOCanal = useCallback(() => {
+    wakeTvOsd();
+    if (fuentesFiltradas.length > 1) {
+      setAutoSkipAviso("");
+      setIndiceActivo((prev) => (prev + 1) % fuentesFiltradas.length);
+      return;
+    }
+    if (evento?.esCanalTv && onNextChannel) {
+      onNextChannel();
+    }
+  }, [evento?.esCanalTv, fuentesFiltradas.length, onNextChannel, wakeTvOsd]);
+
+  const cycleQualityLevel = useCallback(() => {
+    if (!hlsRef.current || nivelesCalidad.length === 0) return;
+    const options = [-1, ...nivelesCalidad.map((l) => l.index)];
+    const curPos = options.indexOf(nivelCalidad);
+    const nextVal = options[(curPos + 1) % options.length];
+    setNivelCalidad(nextVal);
+    hlsRef.current.currentLevel = nextVal;
+    wakeTvOsd();
+  }, [nivelCalidad, nivelesCalidad, wakeTvOsd]);
+
+  // Conectar botones multimedia, color y cambio de canal/servidor del mando Smart TV
   useEffect(() => {
     if (!evento) return;
     updateModalHandlers({
       onBack: (opts) => {
+        if (typeof document !== "undefined" && document.fullscreenElement) {
+          document.exitFullscreen?.().catch(() => {});
+        }
         liberarRecursosMedia();
         onClose?.(opts);
       },
-      onPlayPause: () => {
-        const video = videoRef.current;
-        if (!video) return;
-        if (video.paused) {
-          video.play().catch(() => {});
-          setReproduciendo(true);
-        } else {
-          limpiarWatchdog();
-          video.pause();
-          setReproduciendo(false);
-        }
-      },
-      onPrevServer: () => {
-        if (fuentesFiltradas.length <= 1) return;
-        setAutoSkipAviso("");
-        setIndiceActivo((prev) => (prev - 1 + fuentesFiltradas.length) % fuentesFiltradas.length);
-      },
-      onNextServer: () => {
-        if (fuentesFiltradas.length <= 1) return;
-        setAutoSkipAviso("");
-        setIndiceActivo((prev) => (prev + 1) % fuentesFiltradas.length);
-      },
+      onPlayPause: togglePlayPause,
+      onToggleMute: toggleMute,
+      onToggleFullscreen: toggleFullscreen,
+      onRemoteActivity: wakeTvOsd,
+      onPrevServer: irAnteriorFuenteOCanal,
+      onNextServer: irSiguienteFuenteOCanal,
     });
-  }, [evento, fuentesFiltradas.length, liberarRecursosMedia, limpiarWatchdog, onClose]);
+  }, [
+    evento,
+    irAnteriorFuenteOCanal,
+    irSiguienteFuenteOCanal,
+    liberarRecursosMedia,
+    onClose,
+    toggleFullscreen,
+    toggleMute,
+    togglePlayPause,
+    wakeTvOsd,
+  ]);
 
   const servidoresPorIdioma = useMemo(() => {
     if (!evento || evento.esCanalTv) return { ES: [], AR: [], EN: [] };
@@ -742,36 +871,6 @@ export default function StreamModal({
     : evento.local;
   const queryEvento = [evento.local, evento.visitante].filter(Boolean).join(" ");
   const enDirecto = evento.estado === "EN DIRECTO";
-
-  const togglePlayPause = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) {
-      video.play().catch(() => {});
-      setReproduciendo(true);
-    } else {
-      limpiarWatchdog();
-      video.pause();
-      setReproduciendo(false);
-    }
-  };
-
-  const toggleMute = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.muted = !video.muted;
-    setSilenciado(video.muted);
-  };
-
-  const toggleFullscreen = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else {
-      video.requestFullscreen?.().catch(() => {});
-    }
-  };
 
   const togglePip = () => {
     const video = videoRef.current;
@@ -855,6 +954,7 @@ export default function StreamModal({
                     <button
                       key={tab.id}
                       type="button"
+                      data-focusable="true"
                       onClick={() => setIdiomaActivo(tab.id)}
                       className={`cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
                         activo
@@ -871,6 +971,7 @@ export default function StreamModal({
               {onRetry && (
                 <button
                   type="button"
+                  data-focusable="true"
                   onClick={() => onRetry(evento)}
                   disabled={cargando}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
@@ -947,8 +1048,13 @@ export default function StreamModal({
             </div>
           )}
 
-          {/* HTML5 + Embed Player Viewport */}
-          <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black">
+          {/* HTML5 + Embed Player Viewport (Fullscreen & Smart TV OSD Dock Container) */}
+          <div
+            ref={playerContainerRef}
+            data-tv-player-viewport="true"
+            onMouseMove={wakeTvOsd}
+            className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black"
+          >
             {cargando && fuentes.length === 0 ? (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
                 <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
@@ -966,7 +1072,8 @@ export default function StreamModal({
                 <>
                   <video
                     ref={videoRef}
-                    controls
+                    controls={!modoTv && !enPantallaCompleta}
+                    tabIndex={modoTv || enPantallaCompleta ? -1 : undefined}
                     playsInline
                     autoPlay
                     onPlay={() => setReproduciendo(true)}
@@ -974,7 +1081,7 @@ export default function StreamModal({
                     className="h-full w-full bg-black object-contain"
                   />
                   {!reproduciendoConfirmado && !hlsError && (
-                    <div className="pointer-events-none absolute bottom-12 left-3 rounded-md bg-black/75 px-2.5 py-1 text-[11px] font-medium text-zinc-200">
+                    <div className="pointer-events-none absolute bottom-16 left-3 rounded-md bg-black/80 px-2.5 py-1 text-[11px] font-medium text-zinc-200">
                       Conectando señal HTML5 (salto automático en 5s si no responde)...
                     </div>
                   )}
@@ -985,6 +1092,7 @@ export default function StreamModal({
                       <div className="flex flex-wrap justify-center gap-2">
                         <button
                           type="button"
+                          data-focusable="true"
                           onClick={() => {
                             setFallidos(new Set());
                             setReintentoNonce((n) => n + 1);
@@ -997,6 +1105,7 @@ export default function StreamModal({
                         {idiomaActivo !== "ALL" && conteoIdiomas.EN > 0 && (
                           <button
                             type="button"
+                            data-focusable="true"
                             onClick={() => setIdiomaActivo("EN")}
                             className="cursor-pointer rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
                           >
@@ -1005,6 +1114,7 @@ export default function StreamModal({
                         )}
                         <a
                           href={fuenteActiva.rawUrl || fuenteActiva.url}
+                          data-focusable="true"
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
@@ -1058,6 +1168,7 @@ export default function StreamModal({
                   {idiomaActivo !== "ALL" && conteoIdiomas.EN > 0 && (
                     <button
                       type="button"
+                      data-focusable="true"
                       onClick={() => setIdiomaActivo("EN")}
                       className="cursor-pointer rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
                     >
@@ -1067,6 +1178,7 @@ export default function StreamModal({
                   {idiomaActivo !== "ALL" && fuentes.length > 0 && (
                     <button
                       type="button"
+                      data-focusable="true"
                       onClick={() => setIdiomaActivo("ALL")}
                       className="cursor-pointer rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
                     >
@@ -1076,6 +1188,7 @@ export default function StreamModal({
                   {onRetry && (
                     <button
                       type="button"
+                      data-focusable="true"
                       onClick={() => onRetry(evento)}
                       className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
                     >
@@ -1086,6 +1199,125 @@ export default function StreamModal({
                 </div>
               </div>
             )}
+
+            {/* Barra OSD Smart TV (100% manejable con cruceta y botón OK sin ratón) */}
+            {fuenteActiva &&
+              (modoTv || enPantallaCompleta) &&
+              (tvOsdVisible || !reproduciendo || hlsError) && (
+                <div
+                  data-tv-osd="true"
+                  className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-4 pb-4 pt-8"
+                >
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
+                    <span className="truncate font-bold text-white">
+                      {tituloEvento} ·{" "}
+                      {fuenteActiva.canal && fuenteActiva.canal !== fuenteActiva.proveedor
+                        ? fuenteActiva.canal
+                        : fuenteActiva.proveedor}
+                    </span>
+                    <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                      Cruceta: mover · OK: elegir · CH±: cambiar señal · Atrás: salir
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {esReproductorHtml5 && (
+                      <>
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          data-tv-osd-first="true"
+                          onClick={togglePlayPause}
+                          className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-white px-4 py-2.5 text-xs font-bold text-zinc-950"
+                        >
+                          {reproduciendo ? (
+                            <Pause className="h-4 w-4" />
+                          ) : (
+                            <Play className="h-4 w-4 fill-current" />
+                          )}
+                          {reproduciendo ? "Pausar" : "Reproducir"}
+                        </button>
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          onClick={toggleMute}
+                          className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2.5 text-xs font-semibold text-white"
+                        >
+                          {silenciado ? (
+                            <VolumeX className="h-4 w-4" />
+                          ) : (
+                            <Volume2 className="h-4 w-4" />
+                          )}
+                          {silenciado ? "Sonido" : "Silenciar"}
+                        </button>
+                        {nivelesCalidad.length > 0 && (
+                          <button
+                            type="button"
+                            data-focusable="true"
+                            onClick={cycleQualityLevel}
+                            className="inline-flex cursor-pointer items-center whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2.5 text-xs font-semibold text-white tabular-nums"
+                          >
+                            Calidad:{" "}
+                            {nivelCalidad === -1
+                              ? "Auto"
+                              : nivelesCalidad.find((l) => l.index === nivelCalidad)?.label ||
+                                "Auto"}
+                          </button>
+                        )}
+                      </>
+                    )}
+
+                    {(fuentesFiltradas.length > 1 ||
+                      (evento.esCanalTv && (onPrevChannel || onNextChannel))) && (
+                      <>
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          data-tv-osd-first={!esReproductorHtml5 ? "true" : undefined}
+                          onClick={irAnteriorFuenteOCanal}
+                          className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2.5 text-xs font-semibold text-white"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                          {fuentesFiltradas.length > 1 ? "Srv Ant." : "Canal Ant."}
+                        </button>
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          onClick={irSiguienteFuenteOCanal}
+                          className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2.5 text-xs font-semibold text-white"
+                        >
+                          {fuentesFiltradas.length > 1 ? "Sig. Servidor" : "Sig. Canal"}
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      data-focusable="true"
+                      onClick={toggleFullscreen}
+                      className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2.5 text-xs font-semibold text-white"
+                    >
+                      {enPantallaCompleta ? (
+                        <Minimize2 className="h-4 w-4" />
+                      ) : (
+                        <Maximize2 className="h-4 w-4" />
+                      )}
+                      {enPantallaCompleta ? "Salir pantalla" : "Pantalla completa"}
+                    </button>
+
+                    <button
+                      type="button"
+                      data-focusable="true"
+                      onClick={handleClose}
+                      className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-red-400/35 bg-red-500/20 px-3.5 py-2.5 text-xs font-bold text-red-100"
+                    >
+                      <X className="h-4 w-4" />
+                      Cerrar
+                    </button>
+                  </div>
+                </div>
+              )}
           </div>
 
           {/* HTML5 Player Controls & Active Server Bar */}
@@ -1180,6 +1412,7 @@ export default function StreamModal({
                       )}
                       <button
                         type="button"
+                        data-focusable="true"
                         onClick={togglePlayPause}
                         className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
                       >
@@ -1192,6 +1425,7 @@ export default function StreamModal({
                       </button>
                       <button
                         type="button"
+                        data-focusable="true"
                         onClick={toggleMute}
                         aria-label={silenciado ? "Activar sonido" : "Silenciar"}
                         className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
@@ -1204,6 +1438,7 @@ export default function StreamModal({
                       </button>
                       <button
                         type="button"
+                        data-focusable="true"
                         onClick={togglePip}
                         aria-label="Modo Picture-in-Picture"
                         className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
@@ -1212,6 +1447,7 @@ export default function StreamModal({
                       </button>
                       <button
                         type="button"
+                        data-focusable="true"
                         onClick={toggleFullscreen}
                         aria-label="Pantalla completa"
                         className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
@@ -1221,6 +1457,7 @@ export default function StreamModal({
                       {fuenteActiva.tipo === "hls" && (
                         <button
                           type="button"
+                          data-focusable="true"
                           onClick={() => setHlsFullMode((prev) => !prev)}
                           title="Opción manual: desactivada por defecto para ahorrar cuota del Worker"
                           className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
@@ -1234,6 +1471,7 @@ export default function StreamModal({
                       )}
                       <button
                         type="button"
+                        data-focusable="true"
                         onClick={() => setReintentoNonce((n) => n + 1)}
                         className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
                       >
@@ -1258,6 +1496,7 @@ export default function StreamModal({
                         <button
                           key={m.id}
                           type="button"
+                          data-focusable="true"
                           onClick={() => setModoEmbed(m.id)}
                           className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
                             modoEmbed === m.id
@@ -1275,6 +1514,7 @@ export default function StreamModal({
                   {fuentesFiltradas.length > 1 && (
                     <button
                       type="button"
+                      data-focusable="true"
                       onClick={() => {
                         setAutoSkipAviso("");
                         setIndiceActivo(
@@ -1304,6 +1544,7 @@ export default function StreamModal({
 
                   <a
                     href={fuenteActiva.rawUrl || fuenteActiva.url}
+                    data-focusable="true"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
@@ -1366,6 +1607,7 @@ export default function StreamModal({
                     <button
                       key={`${src.proveedorId}-${src.url}-${idx}`}
                       type="button"
+                      data-focusable="true"
                       onClick={() => {
                         setAutoSkipAviso("");
                         setHlsError("");

@@ -137,9 +137,14 @@ function isVisibleFocusable(el) {
 function getFocusableInScope(scopeEl, strictDataFocusable = true) {
   const root = scopeEl || document.body;
   if (!root) return [];
-  const primary = Array.from(root.querySelectorAll("[data-focusable]")).filter(isVisibleFocusable);
+  const fsEl = typeof document !== "undefined" ? document.fullscreenElement : null;
+  const effectiveRoot = fsEl && root.contains(fsEl) ? fsEl : root;
+  const primary = Array.from(effectiveRoot.querySelectorAll("[data-focusable]")).filter(
+    isVisibleFocusable
+  );
   if (strictDataFocusable && primary.length > 0) return primary;
-  return Array.from(root.querySelectorAll(FOCUS_SELECTOR)).filter(isVisibleFocusable);
+  const all = Array.from(effectiveRoot.querySelectorAll(FOCUS_SELECTOR)).filter(isVisibleFocusable);
+  return primary.length > 0 ? primary : all;
 }
 
 function focusElement(el, { scroll = true } = {}) {
@@ -151,7 +156,12 @@ function focusElement(el, { scroll = true } = {}) {
   }
   if (scroll) {
     try {
-      el.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" });
+      const rect = el.getBoundingClientRect();
+      const vh = window.innerHeight || 720;
+      if (rect.top < 72 || rect.bottom > vh - 40) {
+        el.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
+      }
     } catch {
       el.scrollIntoView(false);
     }
@@ -165,26 +175,9 @@ function getActiveModalContent() {
   return container;
 }
 
-function moveSpatialFocus(direction) {
-  const modalRoot = getActiveModalContent();
-  const candidates = getFocusableInScope(modalRoot || document.body, !modalRoot);
-  if (candidates.length === 0) return;
-
-  const current = document.activeElement;
-  const currentInside =
-    current &&
-    candidates.includes(current) &&
-    isVisibleFocusable(current);
-
-  if (!currentInside) {
-    focusElement(candidates[0], { scroll: true });
-    return;
-  }
-
-  const curRect = current.getBoundingClientRect();
+function pickBestSpatialCandidate(candidates, current, curRect, direction, relaxed = false) {
   const cx = curRect.left + curRect.width / 2;
   const cy = curRect.top + curRect.height / 2;
-
   let bestEl = null;
   let bestScore = Infinity;
 
@@ -203,33 +196,58 @@ function moveSpatialFocus(direction) {
     let alignedBonus = 0;
 
     if (direction === "right") {
-      valid = dx > 4 && r.right > curRect.right - 2;
+      valid = relaxed ? dx > 4 : dx > 4 && r.right > curRect.right - 2;
       primary = Math.max(0, r.left - curRect.right) + Math.abs(dx) * 0.25;
       secondary = Math.abs(dy);
-      if (r.top < curRect.bottom && r.bottom > curRect.top) alignedBonus = -120;
+      if (r.top < curRect.bottom && r.bottom > curRect.top) alignedBonus = -140;
     } else if (direction === "left") {
-      valid = dx < -4 && r.left < curRect.left + 2;
+      valid = relaxed ? dx < -4 : dx < -4 && r.left < curRect.left + 2;
       primary = Math.max(0, curRect.left - r.right) + Math.abs(dx) * 0.25;
       secondary = Math.abs(dy);
-      if (r.top < curRect.bottom && r.bottom > curRect.top) alignedBonus = -120;
+      if (r.top < curRect.bottom && r.bottom > curRect.top) alignedBonus = -140;
     } else if (direction === "down") {
-      valid = dy > 4 && r.bottom > curRect.bottom - 2;
+      valid = relaxed ? dy > 4 : dy > 4 && r.bottom > curRect.bottom - 2;
       primary = Math.max(0, r.top - curRect.bottom) + Math.abs(dy) * 0.25;
       secondary = Math.abs(dx);
-      if (r.left < curRect.right && r.right > curRect.left) alignedBonus = -120;
+      if (r.left < curRect.right && r.right > curRect.left) alignedBonus = -140;
     } else if (direction === "up") {
-      valid = dy < -4 && r.top < curRect.top + 2;
+      valid = relaxed ? dy < -4 : dy < -4 && r.top < curRect.top + 2;
       primary = Math.max(0, curRect.top - r.bottom) + Math.abs(dy) * 0.25;
       secondary = Math.abs(dx);
-      if (r.left < curRect.right && r.right > curRect.left) alignedBonus = -120;
+      if (r.left < curRect.right && r.right > curRect.left) alignedBonus = -140;
     }
 
     if (!valid) continue;
-    const score = primary + secondary * 2.5 + alignedBonus;
+    const secWeight = relaxed ? 0.65 : 2.2;
+    const score = primary + secondary * secWeight + alignedBonus;
     if (score < bestScore) {
       bestScore = score;
       bestEl = el;
     }
+  }
+  return bestEl;
+}
+
+function moveSpatialFocus(direction) {
+  const modalRoot = getActiveModalContent();
+  const candidates = getFocusableInScope(modalRoot || document.body, true);
+  if (candidates.length === 0) return;
+
+  const current = document.activeElement;
+  const currentInside =
+    current &&
+    candidates.includes(current) &&
+    isVisibleFocusable(current);
+
+  if (!currentInside) {
+    focusElement(candidates[0], { scroll: true });
+    return;
+  }
+
+  const curRect = current.getBoundingClientRect();
+  let bestEl = pickBestSpatialCandidate(candidates, current, curRect, direction, false);
+  if (!bestEl) {
+    bestEl = pickBestSpatialCandidate(candidates, current, curRect, direction, true);
   }
 
   if (bestEl) {
@@ -239,11 +257,23 @@ function moveSpatialFocus(direction) {
 
 function getArrowDirection(e) {
   const code = e.keyCode || e.which || 0;
-  if (e.key === "ArrowLeft" || code === 37) return "left";
-  if (e.key === "ArrowUp" || code === 38) return "up";
-  if (e.key === "ArrowRight" || code === 39) return "right";
-  if (e.key === "ArrowDown" || code === 40) return "down";
+  if (e.key === "ArrowLeft" || e.key === "Left" || code === 37) return "left";
+  if (e.key === "ArrowUp" || e.key === "Up" || code === 38) return "up";
+  if (e.key === "ArrowRight" || e.key === "Right" || code === 39) return "right";
+  if (e.key === "ArrowDown" || e.key === "Down" || code === 40) return "down";
   return null;
+}
+
+function isEnterOkKey(e) {
+  const code = e.keyCode || e.which || 0;
+  return (
+    e.key === "Enter" ||
+    e.key === "Select" ||
+    e.key === "Accept" ||
+    e.key === "OK" ||
+    code === 13 ||
+    code === 23
+  );
 }
 
 function isBackKey(e) {
@@ -252,10 +282,12 @@ function isBackKey(e) {
     e.key === "Escape" ||
     e.key === "Backspace" ||
     e.key === "BrowserBack" ||
+    e.key === "GoBack" ||
+    e.key === "XF86Back" ||
     code === 27 ||
     code === 8 ||
-    code === 461 || // webOS Back
-    code === 10009 || // Tizen Return/Back
+    code === 461 || // webOS / VIDAA legacy Back
+    code === 10009 || // Tizen / VIDAA Return
     code === 166
   );
 }
@@ -273,14 +305,33 @@ function isPlayPauseKey(e) {
   );
 }
 
+function isMuteKey(e) {
+  const code = e.keyCode || e.which || 0;
+  return e.key === "AudioVolumeMute" || e.key === "VolumeMute" || code === 173 || code === 449;
+}
+
 function isServerPrevKey(e) {
   const code = e.keyCode || e.which || 0;
-  return e.key === "PageUp" || e.key === "ChannelUp" || code === 33 || code === 427;
+  return (
+    e.key === "PageUp" ||
+    e.key === "ChannelUp" ||
+    e.key === "MediaTrackPrevious" ||
+    code === 33 ||
+    code === 427 ||
+    code === 412
+  );
 }
 
 function isServerNextKey(e) {
   const code = e.keyCode || e.which || 0;
-  return e.key === "PageDown" || e.key === "ChannelDown" || code === 34 || code === 428;
+  return (
+    e.key === "PageDown" ||
+    e.key === "ChannelDown" ||
+    e.key === "MediaTrackNext" ||
+    code === 34 ||
+    code === 428 ||
+    code === 417
+  );
 }
 
 function handleKeyDown(e) {
@@ -288,10 +339,13 @@ function handleKeyDown(e) {
   const editable = isEditableElement(target);
   const arrow = getArrowDirection(e);
 
+  if (activeModal && typeof activeModal.onRemoteActivity === "function") {
+    activeModal.onRemoteActivity();
+  }
+
   // Flechas (37–40): preventDefault() SOLO fuera de input/textarea/select/contentEditable
   if (arrow) {
     if (editable) {
-      // Permitir flechas izq/der dentro de inputs; arriba/abajo salen del input para no atrapar el mando
       if (arrow === "up" || arrow === "down") {
         e.preventDefault();
         if (!tvModeActive && readStoredTvMode() !== false) {
@@ -304,7 +358,6 @@ function handleKeyDown(e) {
 
     e.preventDefault();
 
-    // Throttle ante teclas mantenidas (e.repeat) para TVs con poca CPU
     const now = Date.now();
     if (e.repeat && now - lastArrowAt < KEY_REPEAT_THROTTLE_MS) {
       return;
@@ -318,29 +371,38 @@ function handleKeyDown(e) {
     return;
   }
 
-  // Enter (13) sobre un elemento focusable no nativo
-  if (e.key === "Enter" || (e.keyCode || e.which) === 13) {
+  // Enter / OK / DPAD_CENTER (13, 23) sobre elementos focusables o botones
+  if (isEnterOkKey(e)) {
     const active = document.activeElement;
     if (
       active &&
       active.nodeType === 1 &&
-      active.hasAttribute("data-focusable") &&
       !["BUTTON", "A", "INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)
     ) {
       e.preventDefault();
       active.click();
+    } else if (
+      activeModal &&
+      typeof activeModal.onRemoteActivity === "function" &&
+      (!active || active === document.body || active.tagName === "VIDEO")
+    ) {
+      e.preventDefault();
+      activeModal.onPlayPause?.();
     }
     return;
   }
 
-  // Atrás (Escape, Backspace, 27, 8, 461 webOS, 10009 Tizen)
+  // Atrás (Escape, Backspace, 27, 8, 166, 461, 10009, GoBack)
   if (isBackKey(e)) {
     const isBackspace = e.key === "Backspace" || (e.keyCode || e.which) === 8;
-    // Dejar que Backspace borre texto normalmente dentro de buscador/inputs
     if (isBackspace && editable) {
       return;
     }
     e.preventDefault();
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+      return;
+    }
     if (activeModal && typeof activeModal.onBack === "function") {
       activeModal.onBack();
       return;
@@ -352,9 +414,34 @@ function handleKeyDown(e) {
   }
 
   // Play / Pause del mando dentro del modal
-  if (activeModal && isPlayPauseKey(e)) {
+  if (activeModal && (isPlayPauseKey(e) || (!editable && e.key === " "))) {
     e.preventDefault();
     activeModal.onPlayPause?.();
+    return;
+  }
+
+  // Silencio rápido del mando
+  if (activeModal && isMuteKey(e)) {
+    e.preventDefault();
+    activeModal.onToggleMute?.();
+    return;
+  }
+
+  // Teclas de color VIDAA/TV (Rojo=403 Pausa, Verde=404 Siguiente, Amarillo=405 Idioma/OSD, Azul=406 Pantalla completa)
+  const code = e.keyCode || e.which || 0;
+  if (activeModal && code === 403) {
+    e.preventDefault();
+    activeModal.onPlayPause?.();
+    return;
+  }
+  if (activeModal && code === 404) {
+    e.preventDefault();
+    activeModal.onNextServer?.();
+    return;
+  }
+  if (activeModal && code === 406) {
+    e.preventDefault();
+    activeModal.onToggleFullscreen?.();
     return;
   }
 
@@ -387,9 +474,8 @@ function handleFocusIn(e) {
   if (!activeModal) return;
   const modalRoot = getActiveModalContent();
   if (!modalRoot) return;
-  // Si el foco se escapa fuera del modal real montado, devolverlo al interior
   if (!modalRoot.contains(e.target)) {
-    const items = getFocusableInScope(modalRoot, false);
+    const items = getFocusableInScope(modalRoot, true);
     if (items.length > 0) {
       focusElement(items[0], { scroll: false });
     }
@@ -407,6 +493,17 @@ export function initTvMode() {
     tvModeActive = detectTvUserAgent();
   }
   applyTvModeClasses(tvModeActive);
+
+  if (tvModeActive) {
+    requestAnimationFrame(() => {
+      if (!activeModal && document.activeElement === document.body) {
+        const items = getFocusableInScope(document.body, true);
+        if (items.length > 0) {
+          focusElement(items[0], { scroll: false });
+        }
+      }
+    });
+  }
 
   window.addEventListener("keydown", handleKeyDown, { passive: false });
   window.addEventListener("popstate", handlePopState);

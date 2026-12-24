@@ -2,6 +2,24 @@ import { buildHlsUrl, buildProxyUrl } from "../providers/_extractor.js";
 
 export const TV_CHANNELS_24_7 = [
   {
+    id: "tv-teledeporte-es",
+    nombre: "Teledeporte (RTVE)",
+    idioma: "ES",
+    categoria: "Fútbol, Tenis y Polideportivo",
+    calidad: "720p",
+    tipo: "hls",
+    m3u8Url: "https://rtvelivestream.rtve.es/rtvesec/tdp/tdp_main.m3u8",
+  },
+  {
+    id: "tv-realmadrid-es",
+    nombre: "Real Madrid TV Español FHD",
+    idioma: "ES",
+    categoria: "Fútbol y Club Oficial",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://rmtv.akamaized.net/hls/live/2043153/rmtv-es-web/master.m3u8",
+  },
+  {
     id: "tv-tyc-sports-es",
     nombre: "TyC Sports FHD",
     idioma: "ES",
@@ -39,6 +57,25 @@ export const TV_CHANNELS_24_7 = [
     tipo: "hls",
     m3u8Url:
       "https://d63fabad.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWVzX0ZJRkFQbHVzU3BhbmlzaF9ITFM/playlist.m3u8",
+  },
+  {
+    id: "tv-fifa-latam-es",
+    nombre: "FIFA+ Latinoamérica",
+    idioma: "ES",
+    categoria: "Fútbol FIFA",
+    calidad: "720p",
+    tipo: "hls",
+    m3u8Url:
+      "https://6c849fb3.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/TEctbXhfRklGQVBsdXNTcGFuaXNoLTFfSExT/playlist.m3u8",
+  },
+  {
+    id: "tv-pluto-deportes-es",
+    nombre: "Pluto TV Deportes",
+    idioma: "ES",
+    categoria: "Fútbol y Combate",
+    calidad: "720p",
+    tipo: "hls",
+    m3u8Url: "https://jmp2.uk/plu-5dcde07af1c85b0009b18651.m3u8",
   },
   {
     id: "tv-redbull-es",
@@ -80,6 +117,24 @@ export const TV_CHANNELS_24_7 = [
       "https://kwtsplta.cdn.mangomolo.com/spl/smil:spl.stream.smil/chunklist.m3u8",
   },
   {
+    id: "tv-jordan-sport-ar",
+    nombre: "Jordan Sport FHD",
+    idioma: "AR",
+    categoria: "Fútbol Árabe",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://jrtv-live.ercdn.net/jordansporthd/jordansporthd.m3u8",
+  },
+  {
+    id: "tv-nrt-sport-ar",
+    nombre: "NRT Sport",
+    idioma: "AR",
+    categoria: "Fútbol y Noticias",
+    calidad: "720p",
+    tipo: "hls",
+    m3u8Url: "https://andam.uk/ytlive/nrtsport/index.m3u8",
+  },
+  {
     id: "tv-oman-sports-ar",
     nombre: "Oman Sports TV FHD",
     idioma: "AR",
@@ -88,6 +143,16 @@ export const TV_CHANNELS_24_7 = [
     tipo: "hls",
     m3u8Url:
       "https://partneta.cdn.mgmlcdn.com/omsport/smil:omsport.stream.smil/chunklist.m3u8",
+  },
+  {
+    id: "tv-oman-mubashir-ar",
+    nombre: "Oman TV Mubashir FHD",
+    idioma: "AR",
+    categoria: "Eventos en Directo",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url:
+      "https://partwota.cdn.mgmlcdn.com/omlive/smil:omlive.stream.smil/chunklist.m3u8",
   },
   {
     id: "tv-iraqia-sport-ar",
@@ -163,6 +228,71 @@ export const TV_CHANNELS_24_7 = [
     tipo: "hls",
     m3u8Url:
       "https://dai.google.com/linear/hls/event/7f3Wv6f7QEKfQna22jHqLQ/master.m3u8",
+  },
+  {
+    id: "tv-realmadrid-en",
+    nombre: "Real Madrid TV English FHD",
+    idioma: "EN",
+    categoria: "Football",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://rmtv.akamaized.net/hls/live/2043154/rmtv-en-web/master.m3u8",
+  },
+  {
+    id: "tv-dazn-combat-en",
+    nombre: "DAZN Combat",
+    idioma: "EN",
+    categoria: "Boxing & MMA",
+    calidad: "720p",
+    tipo: "hls",
+    m3u8Url: "https://jmp2.uk/plu-64d626ac9b414d000820e2fc.m3u8",
+  },
+  {
+    id: "tv-bellator-en",
+    nombre: "Bellator MMA",
+    idioma: "EN",
+    categoria: "MMA & Combat",
+    calidad: "720p",
+    tipo: "hls",
+    m3u8Url: "https://jmp2.uk/plu-5ebc8688f3697d00072f7cf8.m3u8",
+  },
+  {
+    id: "tv-tennis-channel-en",
+    nombre: "Tennis Channel FHD",
+    idioma: "EN",
+    categoria: "ATP & WTA Tennis",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url:
+      "https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg01444-tennischannelth-tennischannelnl-samsungnl/playlist.m3u8",
+  },
+  {
+    id: "tv-pga-tour-en",
+    nombre: "PGA Tour FHD",
+    idioma: "EN",
+    categoria: "Golf",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://d11k1mnrgfposz.cloudfront.net/playlist.m3u8",
+  },
+  {
+    id: "tv-talksport-en",
+    nombre: "talkSPORT FHD",
+    idioma: "EN",
+    categoria: "Premier League & News",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url:
+      "https://af7a8b4e.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/TEctZ2JfdGFsa1NQT1JUX0hMUw/playlist.m3u8",
+  },
+  {
+    id: "tv-willow-cricket-en",
+    nombre: "Willow Sports (Cricket FHD)",
+    idioma: "EN",
+    categoria: "International Cricket",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://d36r8jifhgsk5j.cloudfront.net/Willow_TV1080p.m3u8",
   },
   {
     id: "tv-espn-ocho-en",

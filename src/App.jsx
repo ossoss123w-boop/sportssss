@@ -659,6 +659,17 @@ export default function App() {
     return TV_CHANNELS_24_7.filter((c) => c.idioma === canalIdiomaFiltro);
   }, [canalIdiomaFiltro]);
 
+  const navegarCanalTv24 = useCallback(
+    (delta) => {
+      if (!eventoModal?.esCanalTv || canalesTvFiltrados.length <= 1) return;
+      const idx = canalesTvFiltrados.findIndex((c) => c.id === eventoModal.id);
+      const base = idx === -1 ? 0 : idx;
+      const nextIdx = (base + delta + canalesTvFiltrados.length) % canalesTvFiltrados.length;
+      abrirCanalTv24(canalesTvFiltrados[nextIdx]);
+    },
+    [abrirCanalTv24, canalesTvFiltrados, eventoModal]
+  );
+
   const proveedoresManuales = useMemo(() => {
     return porDeporte(categoriaActiva).slice(0, 3);
   }, [categoriaActiva]);
@@ -685,7 +696,7 @@ export default function App() {
     } else {
       document
         .getElementById("en-directo")
-        ?.scrollIntoView({ behavior: "smooth" });
+        ?.scrollIntoView({ behavior: isTvModeActive() ? "auto" : "smooth" });
     }
   };
 
@@ -874,6 +885,7 @@ export default function App() {
             >
               <button
                 type="button"
+                data-focusable="true"
                 onClick={() => setSubcategoriaActiva("Todas")}
                 className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                   subcategoriaActiva === "Todas"
@@ -889,6 +901,7 @@ export default function App() {
                   <button
                     key={liga}
                     type="button"
+                    data-focusable="true"
                     onClick={() => setSubcategoriaActiva(liga)}
                     className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                       activa
@@ -977,6 +990,7 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  data-focusable="true"
                   onClick={() => desplazarCarrusel(-1)}
                   aria-label="Desplazar carrusel a la izquierda"
                   className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/12 bg-[#10151E] text-zinc-300 transition-colors hover:border-white/30 hover:text-white"
@@ -985,6 +999,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  data-focusable="true"
                   onClick={() => desplazarCarrusel(1)}
                   aria-label="Desplazar carrusel a la derecha"
                   className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/12 bg-[#10151E] text-zinc-300 transition-colors hover:border-white/30 hover:text-white"
@@ -1065,6 +1080,7 @@ export default function App() {
               <p className="text-base font-bold text-white">{errorCarga}</p>
               <button
                 type="button"
+                data-focusable="true"
                 onClick={recargarEventos}
                 className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-5 py-2.5 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
               >
@@ -1101,6 +1117,7 @@ export default function App() {
               <div className="mt-5 flex flex-wrap justify-center gap-2.5">
                 <button
                   type="button"
+                  data-focusable="true"
                   onClick={limpiarFiltros}
                   className="cursor-pointer rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
                 >
@@ -1114,6 +1131,7 @@ export default function App() {
                     <a
                       key={prov.id}
                       href={href}
+                      data-focusable="true"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#161D29] px-4 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
@@ -1149,6 +1167,7 @@ export default function App() {
                       <div>
                         <button
                           type="button"
+                          tabIndex={modoTv ? -1 : undefined}
                           onClick={() => abrirReproductor(ev)}
                           aria-label={`Ver señales de ${titulo}`}
                           className="block w-full cursor-pointer text-left"
@@ -1253,6 +1272,7 @@ export default function App() {
                     <button
                       key={tab.id}
                       type="button"
+                      data-focusable="true"
                       onClick={() => setCanalIdiomaFiltro(tab.id)}
                       className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
                         activo
@@ -1313,6 +1333,7 @@ export default function App() {
                 <a
                   key={prov.id}
                   href={prov.origen}
+                  data-focusable="true"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="group flex flex-col justify-between rounded-lg border border-white/8 bg-[#10151E] p-3 transition-colors hover:border-white/25"
@@ -1367,6 +1388,17 @@ export default function App() {
             fuentes={fuentesModal}
             cargando={extrayendoFuentes}
             rejectedHosts={rejectedHosts}
+            modoTv={modoTv}
+            onPrevChannel={
+              eventoModal?.esCanalTv && canalesTvFiltrados.length > 1
+                ? () => navegarCanalTv24(-1)
+                : null
+            }
+            onNextChannel={
+              eventoModal?.esCanalTv && canalesTvFiltrados.length > 1
+                ? () => navegarCanalTv24(1)
+                : null
+            }
             onRejectedHost={registrarHostRechazado}
             onClose={cerrarReproductor}
             onRetry={abrirReproductor}

@@ -26,6 +26,8 @@ const provider = {
         "https://yalla-shoot.trade/matches-today/",
         "https://yallashoot.store/matches-today/",
         "https://yalla4.website/matches-today/",
+        "https://yallakhaleej.online/",
+        "https://shoot-yalla.com/",
       ].map(async (scheduleUrl) => {
         if (signal?.aborted) return;
         try {
