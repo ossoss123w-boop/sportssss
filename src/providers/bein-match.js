@@ -9,11 +9,11 @@ const provider = {
   buildSearchHurl() {
     return "https://hdbeinmatch.com/";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     return resolverFuente(evento, this, [
       "https://hdbeinmatch.com/",
       "https://beiinmatch.club/",
-    ]);
+    ], options);
   },
 };
 

@@ -19,9 +19,9 @@ const provider = {
       ? `https://ms.buffstream.io${path}`
       : "https://ms.buffstream.io/index-version-27";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     const sportUrl = this.buildSearchHurl("", evento);
-    return resolverFuente(evento, this, [sportUrl, this.origen]);
+    return resolverFuente(evento, this, [sportUrl, this.origen], options);
   },
 };
 

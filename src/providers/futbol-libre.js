@@ -9,11 +9,11 @@ const provider = {
   buildSearchHurl() {
     return "https://futbollibrehoy.org/";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     return resolverFuente(evento, this, [
       "https://futbollibrehoy.org/",
       "https://futbollibretv.world/",
-    ]);
+    ], options);
   },
 };
 

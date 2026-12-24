@@ -10,12 +10,12 @@ const provider = {
     if (!q) return "https://tiz-cycling.tv/";
     return `https://tiz-cycling.tv/?s=${encodeURIComponent(q)}`;
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     const q = [evento.local, evento.visitante].filter(Boolean).join(" ");
     return resolverFuente(evento, this, [
       this.buildSearchHurl(q),
       this.origen,
-    ]);
+    ], options);
   },
 };
 

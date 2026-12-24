@@ -31,13 +31,13 @@ const provider = {
       ? `https://www.streameast24.st${path}`
       : "https://www.streameast24.st/home2";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     const sportUrl = this.buildSearchHurl("", evento);
     return resolverFuente(evento, this, [
       sportUrl,
       this.origen,
       "https://gostreameast.one/",
-    ]);
+    ], options);
   },
 };
 

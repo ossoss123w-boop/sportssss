@@ -32,13 +32,13 @@ const provider = {
     const path = evento?.deporte ? SPORT_PATHS[evento.deporte] : "";
     return path ? `https://liveleagues.st${path}` : "https://liveleagues.st/";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     const sportUrl = this.buildSearchHurl("", evento);
     return resolverFuente(evento, this, [
       sportUrl,
       this.origen,
       "https://vipleague.li/",
-    ]);
+    ], options);
   },
 };
 

@@ -20,9 +20,9 @@ const provider = {
     const path = evento?.deporte ? SPORT_PATHS[evento.deporte] : "";
     return path ? `https://sportlemon.net${path}` : "https://sportlemon.net/";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     const sportUrl = this.buildSearchHurl("", evento);
-    return resolverFuente(evento, this, [sportUrl, this.origen]);
+    return resolverFuente(evento, this, [sportUrl, this.origen], options);
   },
 };
 

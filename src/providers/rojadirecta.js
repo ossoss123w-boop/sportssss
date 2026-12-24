@@ -9,8 +9,8 @@ const provider = {
   buildSearchHurl() {
     return "https://rojadirectatv.icu/";
   },
-  async buscar(evento) {
-    return resolverFuente(evento, this, ["https://rojadirectatv.icu/"]);
+  async buscar(evento, options = {}) {
+    return resolverFuente(evento, this, ["https://rojadirectatv.icu/"], options);
   },
 };
 

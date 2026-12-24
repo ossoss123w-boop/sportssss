@@ -10,14 +10,14 @@ const provider = {
     if (!q) return "https://kora4live.com/today-matches/";
     return `https://kora4live.com/?s=${encodeURIComponent(q)}`;
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     const q = [evento.local, evento.visitante].filter(Boolean).join(" ");
     return resolverFuente(evento, this, [
       "https://kora4live.com/today-matches/",
       "https://kora-tv.tv/matches-today/",
       "https://koora365.com/",
       this.buildSearchHurl(q),
-    ]);
+    ], options);
   },
 };
 

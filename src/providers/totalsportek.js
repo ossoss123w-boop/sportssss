@@ -9,8 +9,8 @@ const provider = {
   buildSearchHurl() {
     return "https://totalsportekplus.me/";
   },
-  async buscar(evento) {
-    return resolverFuente(evento, this, [this.origen]);
+  async buscar(evento, options = {}) {
+    return resolverFuente(evento, this, [this.origen], options);
   },
 };
 

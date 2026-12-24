@@ -34,14 +34,14 @@ const provider = {
     const path = evento?.deporte ? SPORT_PATHS[evento.deporte] : "";
     return path ? `https://vipbox.ga${path}` : "https://vipbox.ga/livenow-schedule";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     const sportUrl = this.buildSearchHurl("", evento);
     return resolverFuente(evento, this, [
       sportUrl,
       "https://vipbox.ga/livenow-schedule",
       "https://vipbox.live/live",
       this.origen,
-    ]);
+    ], options);
   },
 };
 

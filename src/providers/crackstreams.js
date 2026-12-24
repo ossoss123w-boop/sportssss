@@ -28,9 +28,9 @@ const provider = {
       ? `https://crackstreams.io${path}`
       : "https://crackstreams.io/index-v73";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     const sportUrl = this.buildSearchHurl("", evento);
-    return resolverFuente(evento, this, [sportUrl, this.origen]);
+    return resolverFuente(evento, this, [sportUrl, this.origen], options);
   },
 };
 

@@ -9,11 +9,11 @@ const provider = {
   buildSearchHurl() {
     return "https://pirlo.store/";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
     return resolverFuente(evento, this, [
       "https://pirlo.store/",
       "https://pelotalibretv.nl/",
-    ]);
+    ], options);
   },
 };
 

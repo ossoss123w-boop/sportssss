@@ -4,6 +4,7 @@ import {
   scoreStrictEventMatch,
   unwrapUrlToHls,
 } from "./_extractor.js";
+import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
 const TARJETA_API = "https://www.tarjetarojatv.uk/agendarojatx.json";
 
@@ -29,9 +30,15 @@ const provider = {
   buildSearchHurl() {
     return "https://www.tarjetarojatv.uk/";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
+    const { signal = null, onRejectedHost = null } = options;
     try {
-      const resp = await fetch(buildProxyUrl(TARJETA_API, this.origen));
+      const resp = await fetchWithTimeout(buildProxyUrl(TARJETA_API, this.origen), {}, 5000, signal);
+      if (resp.status === 403) {
+        const blocked = await inspectProxyForbidden(resp, TARJETA_API, "proxy");
+        if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+        return [];
+      }
       if (!resp.ok) return [];
       const json = await resp.json();
       const items = Array.isArray(json?.data) ? json.data : [];
@@ -62,7 +69,10 @@ const provider = {
 
       const resolved = await Promise.allSettled(
         picks.slice(0, 6).map((p) =>
-          unwrapUrlToHls(p.url, this.origen, this, p.canal, detectQuality(p.canal), true)
+          unwrapUrlToHls(p.url, this.origen, this, p.canal, detectQuality(p.canal), true, {
+            signal,
+            onRejectedHost,
+          })
         )
       );
 

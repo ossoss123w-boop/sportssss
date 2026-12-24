@@ -62,6 +62,7 @@ const ALLOWED_ORIGINS = [
  * Si un CDN secundario devuelve 403, revisa `rejectedHost` en el JSON de respuesta.
  */
 const ALLOWED_HOSTS = [
+  "ppv.st",
   "api.ppv.st",
   "api.wqxag.com",
   "tarjetarojatv.uk",
@@ -83,9 +84,21 @@ const ALLOWED_HOSTS = [
   "beiinmatch.club",
   "thedaddy.pk",
   "thedaddy.li",
+  "dlstreams.pk",
   "streameast24.st",
+  "gostreameast.one",
   "vipbox.ga",
+  "vipbox.live",
   "liveleagues.st",
+  "vipleague.li",
+  "fawanews.sc",
+  "sportsurge.uno",
+  "methstreamstv.cc",
+  "crackstreams.io",
+  "ms.buffstream.io",
+  "totalsportekplus.me",
+  "sportlemon.net",
+  "tiz-cycling.tv",
 ];
 
 /**
@@ -98,32 +111,30 @@ const HEALTH_TARGETS = [
   { id: "pelota-libre", healthUrl: "https://api.wqxag.com/diaries.json" },
   { id: "tarjetarojatv", healthUrl: "https://www.tarjetarojatv.uk/agendarojatx.json" },
 
-  // Adaptadores en Español (en ALLOWED_HOSTS)
+  // Adaptadores en Español
   { id: "futbol-libre", healthUrl: "https://futbollibrehoy.org/" },
   { id: "rojadirecta", healthUrl: "https://rojadirectatv.icu/" },
   { id: "pirlotv", healthUrl: "https://pirlo.store/" },
 
-  // Adaptadores en Árabe (en ALLOWED_HOSTS)
+  // Adaptadores en Árabe
   { id: "yalla-shoot", healthUrl: "https://yalla-shoot.trade/matches-today/" },
   { id: "kooralive", healthUrl: "https://yallalive.st/today-matches/" },
   { id: "kora4live", healthUrl: "https://kora4live.com/today-matches/" },
   { id: "bein-match", healthUrl: "https://hdbeinmatch.com/" },
 
-  // Adaptadores en Inglés / Global (en ALLOWED_HOSTS)
+  // Adaptadores en Inglés / Global
   { id: "daddylive", healthUrl: "https://thedaddy.pk/" },
   { id: "streameast", healthUrl: "https://www.streameast24.st/home2" },
   { id: "vipbox", healthUrl: "https://vipbox.ga/livenow-schedule" },
   { id: "vipleague", healthUrl: "https://liveleagues.st/" },
-
-  // Adaptadores pendientes de URL ligera y alta en ALLOWED_HOSTS (omitidos por scheduled())
-  { id: "fawanews", healthUrl: "TODO: confirmar ruta ligera HTTPS y añadir dominio a ALLOWED_HOSTS" },
-  { id: "sportsurge", healthUrl: "TODO: confirmar ruta ligera y añadir sportsurge.uno a ALLOWED_HOSTS" },
-  { id: "methstreams", healthUrl: "TODO: confirmar ruta ligera y añadir methstreamstv.cc a ALLOWED_HOSTS" },
-  { id: "crackstreams", healthUrl: "TODO: confirmar ruta ligera y añadir crackstreams.io a ALLOWED_HOSTS" },
-  { id: "buffstreams", healthUrl: "TODO: confirmar ruta ligera y añadir ms.buffstream.io a ALLOWED_HOSTS" },
-  { id: "totalsportek", healthUrl: "TODO: confirmar ruta ligera y añadir totalsportekplus.me a ALLOWED_HOSTS" },
-  { id: "sportlemon", healthUrl: "TODO: confirmar ruta ligera y añadir sportlemon.net a ALLOWED_HOSTS" },
-  { id: "tiz-cycling", healthUrl: "TODO: confirmar ruta ligera y añadir tiz-cycling.tv a ALLOWED_HOSTS" },
+  { id: "fawanews", healthUrl: "https://www.fawanews.sc/" },
+  { id: "sportsurge", healthUrl: "https://www.sportsurge.uno/" },
+  { id: "methstreams", healthUrl: "https://methstreamstv.cc/" },
+  { id: "crackstreams", healthUrl: "https://crackstreams.io/" },
+  { id: "buffstreams", healthUrl: "https://ms.buffstream.io/" },
+  { id: "totalsportek", healthUrl: "https://totalsportekplus.me/" },
+  { id: "sportlemon", healthUrl: "https://sportlemon.net/" },
+  { id: "tiz-cycling", healthUrl: "https://tiz-cycling.tv/" },
 ];
 
 const BROWSER_UA =
@@ -502,7 +513,7 @@ function sanitizeReferer(rawRef, fallbackOrigin) {
   }
 }
 
-function buildUpstreamHeaders(targetUrl, referer, extraContentType = "", rangeHeader = "", clientUa = "", clientLang = "") {
+function buildUpstreamHeaders(targetUrl, referer, extraContentType = "", rangeHeader = "", clientUa = "", clientLang = "", method = "GET") {
   const u = new URL(targetUrl);
   const effectiveRef = sanitizeReferer(referer, u.origin);
   let effectiveOrigin = u.origin;
@@ -522,8 +533,11 @@ function buildUpstreamHeaders(targetUrl, referer, extraContentType = "", rangeHe
       "text/html,application/xhtml+xml,application/xml;q=0.9,application/vnd.apple.mpegurl,application/x-mpegURL,*/*;q=0.8",
     "Accept-Language": safeLang,
     Referer: effectiveRef,
-    Origin: effectiveOrigin,
   };
+  // Enviar Origin solo en métodos no-seguros (POST, etc.) para no disparar 403 WAF en GET/HEAD
+  if (method !== "GET" && method !== "HEAD") {
+    headers.Origin = effectiveOrigin;
+  }
   if (extraContentType) {
     headers["Content-Type"] = extraContentType;
   }
@@ -557,7 +571,7 @@ async function fetchWithSafeRedirects(initialUrl, workerOrigin, referer, options
     try {
       response = await fetch(currentUrl, {
         method,
-        headers: buildUpstreamHeaders(currentUrl, referer, contentType, rangeHeader, clientUa, clientLang),
+        headers: buildUpstreamHeaders(currentUrl, referer, contentType, rangeHeader, clientUa, clientLang, method),
         body,
         redirect: "manual",
         signal: controller.signal,

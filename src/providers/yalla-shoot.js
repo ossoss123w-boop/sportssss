@@ -4,6 +4,7 @@ import {
   scoreStrictEventMatch,
   unwrapUrlToHls,
 } from "./_extractor.js";
+import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
 const provider = {
   id: "yalla-shoot",
@@ -15,7 +16,8 @@ const provider = {
     if (!q) return "https://yalla-shoot.trade/matches-today/";
     return `https://yalla-shoot.trade/?s=${encodeURIComponent(q)}`;
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
+    const { signal = null, onRejectedHost = null } = options;
     const out = [];
     const seen = new Set();
 
@@ -24,8 +26,14 @@ const provider = {
       "https://yalla-shoot.trade/matches-today/",
       "https://yallashoot.store/matches-today/",
     ]) {
+      if (signal?.aborted) break;
       try {
-        const resp = await fetch(buildProxyUrl(scheduleUrl, this.origen));
+        const resp = await fetchWithTimeout(buildProxyUrl(scheduleUrl, this.origen), {}, 5000, signal);
+        if (resp.status === 403) {
+          const blocked = await inspectProxyForbidden(resp, scheduleUrl, "proxy");
+          if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+          continue;
+        }
         if (!resp.ok) continue;
         const html = await resp.text();
         const cardRegex =
@@ -42,7 +50,10 @@ const provider = {
 
         const resolved = await Promise.allSettled(
           matchedLinks.slice(0, 3).map((item) =>
-            unwrapUrlToHls(item.href, scheduleUrl, this, item.label, "720p", true)
+            unwrapUrlToHls(item.href, scheduleUrl, this, item.label, "720p", true, {
+              signal,
+              onRejectedHost,
+            })
           )
         );
         for (const r of resolved) {
@@ -59,9 +70,12 @@ const provider = {
       }
     }
 
-    if (out.length === 0) {
+    if (out.length === 0 && !signal?.aborted) {
       const q = [evento.local, evento.visitante].filter(Boolean).join(" ");
-      const fallback = await resolverFuente(evento, this, [this.buildSearchHurl(q)]);
+      const fallback = await resolverFuente(evento, this, [this.buildSearchHurl(q)], {
+        signal,
+        onRejectedHost,
+      });
       for (const s of fallback) {
         if (!seen.has(s.rawUrl)) {
           seen.add(s.rawUrl);
