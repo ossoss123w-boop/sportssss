@@ -1138,7 +1138,7 @@ export default function StreamModal({
                   onLoad={limpiarIframeTimer}
                   title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
                   className="h-full w-full border-0 bg-black"
-                  {...(modoEmbed === "sandbox" || modoEmbed === "proxy"
+                  {...(modoEmbed === "sandbox"
                     ? {
                         sandbox:
                           "allow-scripts allow-same-origin allow-forms allow-presentation",
@@ -1559,10 +1559,10 @@ export default function StreamModal({
                 <div className="space-y-1.5 rounded-lg border border-white/8 bg-[#10151E] px-3 py-2 text-xs text-zinc-400">
                   <p>
                     {modoEmbed === "proxy"
-                      ? "Túnel Proxy Pro activo (sandbox sin popups ni redirección superior). Si la fuente muestra «Verification failed» (antibot del servidor), pulsa «Siguiente servidor» o «Abrir fuente original»."
+                      ? "Túnel Proxy Pro activo (sin sandbox bloqueante; filtro anti-anuncios y bloqueo de popups en tiempo real). Si la fuente muestra «Verification failed» (antibot del servidor), pulsa «Siguiente servidor» o «Directo»."
                       : modoEmbed === "sandbox"
-                      ? "Modo Anti-Popups activo (sandbox estricto sin popups ni redirección superior). Si el reproductor no arranca, cambia a «Directo» o «Túnel Proxy Pro»."
-                      : "Modo Directo compatible (ideal para Turnstile, DaddyLive y reproductores sin bloqueo). Si sale error o en negro, cambia a «Túnel Proxy Pro» o pulsa «Siguiente servidor»."}
+                      ? "Modo Anti-Popups activo (sandbox estricto sin popups ni redirección superior). Si el reproductor no arranca, cambia a «Túnel Proxy Pro» o «Directo»."
+                      : "Modo Directo compatible (ideal para Turnstile y DaddyLive sin bloqueo de sandbox). Si salen anuncios o no carga, cambia a «Túnel Proxy Pro» o pulsa «Siguiente servidor»."}
                   </p>
                   <p className="text-[11px] text-zinc-500">
                     En Smart TV sin extensiones, los anuncios de terceros dentro del propio reproductor se bloquean a nivel de red usando AdGuard DNS o NextDNS.

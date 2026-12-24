@@ -101,10 +101,34 @@ const provider = {
                   /<iframe[^>]+src\s*=\s*["'](https?:\/\/[^"']+)["']/i
                 );
                 if (ifrMatch && isCloudflareSafeUrl(ifrMatch[1])) {
+                  let finalEmbed = ifrMatch[1];
+                  let finalRef = ch.watchUrl;
+                  if (/dlstreams\.pk|thedaddy\./i.test(finalEmbed)) {
+                    try {
+                      const innerResp = await fetchWithTimeout(
+                        buildProxyUrl(finalEmbed, ch.watchUrl),
+                        {},
+                        3500,
+                        signal
+                      );
+                      if (innerResp.ok) {
+                        const innerHtml = await innerResp.text();
+                        const deepIfr = innerHtml.match(
+                          /<iframe[^>]+src\s*=\s*["'](https?:\/\/[^"']+)["']/i
+                        );
+                        if (deepIfr && isCloudflareSafeUrl(deepIfr[1])) {
+                          finalRef = finalEmbed;
+                          finalEmbed = deepIfr[1];
+                        }
+                      }
+                    } catch {
+                      // conservar finalEmbed de watch.php
+                    }
+                  }
                   return {
                     canal: ch.label,
-                    url: ifrMatch[1],
-                    referer: `${origin}/`,
+                    url: finalEmbed,
+                    referer: finalRef,
                   };
                 }
               }
