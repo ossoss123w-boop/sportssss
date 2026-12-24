@@ -170,7 +170,7 @@ const BYPASS_CDN_HOSTS = new Set([
 
 // Dominios de publicidad/popunder/rastreo para filtrar por URL corta (sin regex globales)
 const AD_SCRIPT_URL_RE =
-  /(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
+  /(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|adnxs\.com|wyylde|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
 
 // Tokens breves para neutralizar scripts inline de popunders en HTMLRewriter
 const AD_INLINE_TOKEN_RE =
@@ -978,6 +978,101 @@ if(typeof HTMLScriptElement!=="undefined")hookSrcProp(HTMLScriptElement,false);
 if(typeof HTMLIFrameElement!=="undefined")hookSrcProp(HTMLIFrameElement,true);
 if(typeof HTMLSourceElement!=="undefined")hookSrcProp(HTMLSourceElement,false);
 if(typeof HTMLVideoElement!=="undefined")hookSrcProp(HTMLVideoElement,false);
+
+// 4) Mini-escudo anti-anuncios y anti-capas dentro del documento proxificado
+try{
+  window.alert=function(){};
+  window.confirm=function(){return false;};
+  window.prompt=function(){return null;};
+}catch(e){}
+
+try{
+  var shieldStyle=document.createElement("style");
+  shieldStyle.setAttribute("data-bm-shield","1");
+  shieldStyle.textContent='ins.adsbygoogle,[data-ad],[data-ad-slot],[data-adzone],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="exoclick"],iframe[src*="popads"],iframe[src*="adsterra"],iframe[src*="propellerads"],iframe[src*="hilltopads"],iframe[src*="clickadu"],iframe[src*="monetag"],iframe[src*="realsrv"],iframe[src*="trafficjunky"],a[href*="wyylde"],a[href*="exoclick"],a[href*="popads"],a[href*="adsterra"]{display:none!important;pointer-events:none!important;visibility:hidden!important;}';
+  (document.head||document.documentElement).appendChild(shieldStyle);
+}catch(e){}
+
+// Bloqueo en captura de enlaces publicitarios o que intenten abrir pestañas nuevas
+if(origAdd){
+  origAdd.call(document,"click",function(ev){
+    try{
+      var node=ev&&ev.target;
+      while(node&&node!==document&&node.nodeType===1){
+        if(node.tagName==="A"){
+          var href=node.getAttribute("href")||"";
+          var tgt=(node.getAttribute("target")||"").toLowerCase();
+          if(AD_URL_RE.test(href)||/^javascript:/i.test(href)){
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            return;
+          }
+          if(tgt==="_blank"||tgt==="_new"||tgt==="_top"||tgt==="_parent"){
+            node.removeAttribute("target");
+          }
+          break;
+        }
+        node=node.parentElement;
+      }
+    }catch(e){}
+  },true);
+}
+
+// Limpiador DOM en cliente: solo retira capas fijas/absolutas sin vídeo ni controles hijos
+var FAKE_AD_TEXT_RE=/(?:wyylde|popunder|confirme para continuar|confirmar para continuar|allow notifications|permitir notificaciones)/i;
+var PLAYER_CTL_SEL='video,iframe,input,select,[class*="control"],[class*="play"],[class*="jw-"],[class*="vjs-"],[class*="plyr"],[aria-label*="play" i],[aria-label*="volume" i],[aria-label*="mute" i],[aria-label*="fullscreen" i]';
+function isProtectedPlayerEl(el){
+  try{
+    if(!el||el.nodeType!==1)return true;
+    var tag=el.tagName;
+    if(tag==="HTML"||tag==="BODY"||tag==="HEAD"||tag==="VIDEO"||tag==="IFRAME"||tag==="SCRIPT"||tag==="STYLE")return true;
+    if(el.querySelector&&el.querySelector(PLAYER_CTL_SEL))return true;
+    return false;
+  }catch(e){return true;}
+}
+function sweepOverlays(){
+  try{
+    var vw=window.innerWidth||1280;
+    var vh=window.innerHeight||720;
+    var minArea=vw*vh*0.35;
+    var nodes=document.querySelectorAll('a,div,section,aside');
+    for(var i=0;i<nodes.length&&i<400;i++){
+      var el=nodes[i];
+      if(isProtectedPlayerEl(el))continue;
+      var st=window.getComputedStyle?window.getComputedStyle(el):null;
+      if(!st)continue;
+      var pos=st.position;
+      if(pos!=="fixed"&&pos!=="absolute")continue;
+      var z=parseInt(st.zIndex,10)||0;
+      var rect=el.getBoundingClientRect();
+      var area=rect.width*rect.height;
+      var href=(el.tagName==="A"?(el.getAttribute("href")||""):"");
+      var text=(el.textContent||"").slice(0,220);
+      var isAdAnchor=Boolean(href&&AD_URL_RE.test(href));
+      var isFakeOverlay=area>=minArea&&(z>=10||parseFloat(st.opacity)===0||FAKE_AD_TEXT_RE.test(text));
+      var isInvisibleCover=area>=minArea&&parseFloat(st.opacity)===0;
+      if(isAdAnchor||isInvisibleCover||(isFakeOverlay&&FAKE_AD_TEXT_RE.test(text))||(isFakeOverlay&&el.tagName==="A")){
+        el.remove();
+      }
+    }
+  }catch(e){}
+}
+var sweepTimer=null;
+function scheduleSweep(){
+  if(sweepTimer)return;
+  sweepTimer=setTimeout(function(){sweepTimer=null;sweepOverlays();},250);
+}
+if(document.readyState==="loading"){
+  origAdd.call(document,"DOMContentLoaded",scheduleSweep,{once:true});
+}else{
+  scheduleSweep();
+}
+try{
+  if(typeof MutationObserver!=="undefined"){
+    var mo=new MutationObserver(scheduleSweep);
+    mo.observe(document.documentElement,{childList:true,subtree:true});
+  }
+}catch(e){}
 })();</script>`;
 }
 

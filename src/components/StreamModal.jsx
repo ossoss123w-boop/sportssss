@@ -89,7 +89,7 @@ export default function StreamModal({
   const [fallidos, setFallidos] = useState(() => new Set());
   const [nivelesCalidad, setNivelesCalidad] = useState([]);
   const [nivelCalidad, setNivelCalidad] = useState(-1);
-  const [modoEmbed, setModoEmbed] = useState("direct");
+  const [modoEmbed, setModoEmbed] = useState("sandbox");
   const [resolucionEnVivo, setResolucionEnVivo] = useState("");
 
   const videoRef = useRef(null);
@@ -162,7 +162,7 @@ export default function StreamModal({
     setFallidos(new Set());
     setNivelesCalidad([]);
     setNivelCalidad(-1);
-    setModoEmbed("direct");
+    setModoEmbed("sandbox");
     setResolucionEnVivo("");
     limpiarWatchdog();
     limpiarIframeTimer();
@@ -262,7 +262,7 @@ export default function StreamModal({
     setReproduciendoConfirmado(false);
     setNivelesCalidad([]);
     setNivelCalidad(-1);
-    setModoEmbed("direct");
+    setModoEmbed("sandbox");
     setResolucionEnVivo("");
 
     if (!evento || !fuenteActiva || !esReproductorHtml5) {
