@@ -16,6 +16,7 @@ const provider = {
       "https://kora4live.com/today-matches/",
       "https://kora-tv.tv/matches-today/",
       "https://koora365.com/",
+      "https://korahd.net/",
       this.buildSearchHurl(q),
     ], options);
   },

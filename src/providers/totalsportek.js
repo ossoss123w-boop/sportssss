@@ -10,7 +10,10 @@ const provider = {
     return "https://totalsportekplus.me/";
   },
   async buscar(evento, options = {}) {
-    return resolverFuente(evento, this, [this.origen], options);
+    return resolverFuente(evento, this, [
+      this.origen,
+      "https://total-sportek.cfd/",
+    ], options);
   },
 };
 

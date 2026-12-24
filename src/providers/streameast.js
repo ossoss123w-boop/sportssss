@@ -37,6 +37,7 @@ const provider = {
       sportUrl,
       this.origen,
       "https://gostreameast.one/",
+      "https://streameastcoast.com/",
     ], options);
   },
 };

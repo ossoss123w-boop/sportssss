@@ -13,6 +13,7 @@ const provider = {
     return resolverFuente(evento, this, [
       "https://futbollibrehoy.org/",
       "https://futbollibretv.world/",
+      "https://futbollibreaqui.org/",
     ], options);
   },
 };

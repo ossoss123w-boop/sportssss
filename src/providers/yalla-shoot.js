@@ -21,54 +21,57 @@ const provider = {
     const out = [];
     const seen = new Set();
 
-    // Parse exact match cards (<a href="..." aria-label="Team A - Team B">) on yalla-shoot.trade
-    for (const scheduleUrl of [
-      "https://yalla-shoot.trade/matches-today/",
-      "https://yallashoot.store/matches-today/",
-    ]) {
-      if (signal?.aborted) break;
-      try {
-        const resp = await fetchWithTimeout(buildProxyUrl(scheduleUrl, this.origen), {}, 5000, signal);
-        if (resp.status === 403) {
-          const blocked = await inspectProxyForbidden(resp, scheduleUrl, "proxy");
-          if (blocked?.rejectedHost) onRejectedHost?.(blocked);
-          continue;
-        }
-        if (!resp.ok) continue;
-        const html = await resp.text();
-        const cardRegex =
-          /<a\b[^>]*href\s*=\s*["'](https?:\/\/[^"']+)["'][^>]*aria-label\s*=\s*["']([^"']+)["'][^>]*>/gi;
-        const matchedLinks = [];
-        let m;
-        while ((m = cardRegex.exec(html)) !== null) {
-          const href = m[1];
-          const label = m[2];
-          if (scoreStrictEventMatch(`${label} ${href}`, evento) > 0) {
-            matchedLinks.push({ href, label });
+    await Promise.allSettled(
+      [
+        "https://yalla-shoot.trade/matches-today/",
+        "https://yallashoot.store/matches-today/",
+        "https://yalla4.website/matches-today/",
+      ].map(async (scheduleUrl) => {
+        if (signal?.aborted) return;
+        try {
+          const resp = await fetchWithTimeout(buildProxyUrl(scheduleUrl, this.origen), {}, 3200, signal);
+          if (resp.status === 403) {
+            const blocked = await inspectProxyForbidden(resp, scheduleUrl, "proxy");
+            if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+            return;
           }
-        }
-
-        const resolved = await Promise.allSettled(
-          matchedLinks.slice(0, 3).map((item) =>
-            unwrapUrlToHls(item.href, scheduleUrl, this, item.label, "720p", true, {
-              signal,
-              onRejectedHost,
-            })
-          )
-        );
-        for (const r of resolved) {
-          if (r.status !== "fulfilled") continue;
-          for (const s of r.value) {
-            if (!seen.has(s.rawUrl)) {
-              seen.add(s.rawUrl);
-              out.push({ ...s, idioma: "AR", exacto: true });
+          if (!resp.ok) return;
+          const html = await resp.text();
+          const cardRegex =
+            /<a\b[^>]*href\s*=\s*["'](https?:\/\/[^"']+)["'][^>]*aria-label\s*=\s*["']([^"']+)["'][^>]*>/gi;
+          const matchedLinks = [];
+          let m;
+          while ((m = cardRegex.exec(html)) !== null) {
+            const href = m[1];
+            const label = m[2];
+            if (scoreStrictEventMatch(`${label} ${href}`, evento) > 0) {
+              matchedLinks.push({ href, label });
             }
           }
+
+          const resolved = await Promise.allSettled(
+            matchedLinks.slice(0, 3).map((item) =>
+              unwrapUrlToHls(item.href, scheduleUrl, this, item.label, "720p", true, {
+                signal,
+                onRejectedHost,
+                fallbackOnFail: true,
+              })
+            )
+          );
+          for (const r of resolved) {
+            if (r.status !== "fulfilled") continue;
+            for (const s of r.value) {
+              if (!seen.has(s.rawUrl)) {
+                seen.add(s.rawUrl);
+                out.push({ ...s, idioma: "AR", exacto: true });
+              }
+            }
+          }
+        } catch {
+          // skip failing schedule
         }
-      } catch {
-        // skip failing schedule
-      }
-    }
+      })
+    );
 
     if (out.length === 0 && !signal?.aborted) {
       const q = [evento.local, evento.visitante].filter(Boolean).join(" ");

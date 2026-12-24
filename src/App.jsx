@@ -575,6 +575,21 @@ export default function App() {
         const fuentes = await buscarFuentesEvento(evento, {
           signal: controller.signal,
           onRejectedHost: registrarHostRechazado,
+          onProgress: (parciales) => {
+            if (controller.signal.aborted || !Array.isArray(parciales) || parciales.length === 0) {
+              return;
+            }
+            setFuentesModal((prev) => {
+              // Conservar al principio el servidor actualmente seleccionado si ya hay resultados en pantalla
+              if (prev.length === 0) return parciales;
+              const currentUrl = prev[0]?.rawUrl || prev[0]?.url;
+              const idx = parciales.findIndex((s) => (s.rawUrl || s.url) === currentUrl);
+              if (idx <= 0) return parciales;
+              const next = [...parciales];
+              const [pinned] = next.splice(idx, 1);
+              return [pinned, ...next];
+            });
+          },
         });
         if (controller.signal.aborted) return;
         setFuentesModal(fuentes);

@@ -178,7 +178,7 @@ const BYPASS_CDN_HOSTS = new Set([
 
 // Dominios de publicidad/popunder/rastreo para filtrar por URL corta (sin regex globales)
 const AD_SCRIPT_URL_RE =
-  /(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|adnxs\.com|wyylde|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
+  /(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|adnxs\.com|wyylde|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
 
 // Tokens breves para neutralizar scripts inline de popunders en HTMLRewriter
 const AD_INLINE_TOKEN_RE =
@@ -822,7 +822,7 @@ var PROXY_SEGMENTS=${safeProxySegments};
 var SEGMENT_RE=/\\.(?:ts|m4s|aac|mp4|cmfv|cmfa)(?:$|\\?|#)/i;
 var PLAYLIST_RE=/\\.m3u8(?:$|\\?|#)/i;
 var BYPASS_RE=/(?:challenges\\.cloudflare\\.com|fonts\\.googleapis\\.com|fonts\\.gstatic\\.com|cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com)/i;
-var AD_URL_RE=/(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com)/i;
+var AD_URL_RE=/(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\\.com|magsrv\\.com|onclickalgo\\.com|popunder\\.net|tsyndicate\\.com|trafficjunky\\.net|adnxs\\.com|wyylde|imasdk\\.googleapis\\.com|pubads\\.g\\.doubleclick|betteradsystem|a-ads\\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\\.ai|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|taboola\\.com|outbrain\\.com)/i;
 var POP_FN_RE=/(?:window\\.open|_blank|popunder|runPop|aclib|popads|exoclick|top\\.location|parent\\.location)/i;
 
 // 1) window.open no-op que devuelve null
@@ -994,7 +994,18 @@ if(typeof HTMLIFrameElement!=="undefined")hookSrcProp(HTMLIFrameElement,true);
 if(typeof HTMLSourceElement!=="undefined")hookSrcProp(HTMLSourceElement,false);
 if(typeof HTMLVideoElement!=="undefined")hookSrcProp(HTMLVideoElement,false);
 
-// 4) Mini-escudo anti-anuncios y anti-capas dentro del documento proxificado
+// Bloquear beacons publicitarios
+try{
+  if(navigator&&typeof navigator.sendBeacon==="function"){
+    var origBeacon=navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon=function(url,data){
+      if(typeof url==="string"&&AD_URL_RE.test(url))return true;
+      return origBeacon(url,data);
+    };
+  }
+}catch(e){}
+
+// 4) Mini-escudo anti-anuncios, anti-Skip-Ad y anti-capas dentro del documento proxificado
 try{
   window.alert=function(){};
   window.confirm=function(){return false;};
@@ -1004,7 +1015,7 @@ try{
 try{
   var shieldStyle=document.createElement("style");
   shieldStyle.setAttribute("data-bm-shield","1");
-  shieldStyle.textContent='ins.adsbygoogle,[data-ad],[data-ad-slot],[data-adzone],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="exoclick"],iframe[src*="popads"],iframe[src*="adsterra"],iframe[src*="propellerads"],iframe[src*="hilltopads"],iframe[src*="clickadu"],iframe[src*="monetag"],iframe[src*="realsrv"],iframe[src*="trafficjunky"],a[href*="wyylde"],a[href*="exoclick"],a[href*="popads"],a[href*="adsterra"]{display:none!important;pointer-events:none!important;visibility:hidden!important;}';
+  shieldStyle.textContent='ins.adsbygoogle,[data-ad],[data-ad-slot],[data-adzone],[class*="skip-ad" i],[class*="skipad" i],[id*="skip-ad" i],[id*="skipad" i],[class*="preroll" i],[class*="vast-" i],[class*="ad-overlay" i],[class*="popunder" i],.jw-ads,.vjs-ad-overlay,iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="imasdk"],iframe[src*="exoclick"],iframe[src*="popads"],iframe[src*="adsterra"],iframe[src*="propellerads"],iframe[src*="hilltopads"],iframe[src*="clickadu"],iframe[src*="monetag"],iframe[src*="realsrv"],iframe[src*="trafficjunky"],iframe[src*="admaven"],a[href*="wyylde"],a[href*="exoclick"],a[href*="popads"],a[href*="adsterra"]{display:none!important;pointer-events:none!important;visibility:hidden!important;opacity:0!important;}';
   (document.head||document.documentElement).appendChild(shieldStyle);
 }catch(e){}
 
@@ -1033,8 +1044,8 @@ if(origAdd){
   },true);
 }
 
-// Limpiador DOM en cliente: solo retira capas fijas/absolutas sin vídeo ni controles hijos
-var FAKE_AD_TEXT_RE=/(?:wyylde|popunder|confirme para continuar|confirmar para continuar|allow notifications|permitir notificaciones)/i;
+// Limpiador DOM en cliente: retira capas/botones de anuncios sin tocar <video> ni controles reales del player
+var FAKE_AD_TEXT_RE=/(?:wyylde|popunder|skip\s*ad|close\s*ad|saltar\s*anuncio|cerrar\s*anuncio|confirme para continuar|confirmar para continuar|allow notifications|permitir notificaciones|click to continue|haz clic para continuar)/i;
 var PLAYER_CTL_SEL='video,iframe,input,select,[class*="control"],[class*="play"],[class*="jw-"],[class*="vjs-"],[class*="plyr"],[aria-label*="play" i],[aria-label*="volume" i],[aria-label*="mute" i],[aria-label*="fullscreen" i]';
 function isProtectedPlayerEl(el){
   try{
@@ -1050,23 +1061,27 @@ function sweepOverlays(){
     var vw=window.innerWidth||1280;
     var vh=window.innerHeight||720;
     var minArea=vw*vh*0.35;
-    var nodes=document.querySelectorAll('a,div,section,aside');
+    var nodes=document.querySelectorAll('a,div,section,aside,button');
     for(var i=0;i<nodes.length&&i<400;i++){
       var el=nodes[i];
       if(isProtectedPlayerEl(el))continue;
       var st=window.getComputedStyle?window.getComputedStyle(el):null;
       if(!st)continue;
       var pos=st.position;
+      var text=(el.textContent||"").trim().slice(0,220);
+      if(el.tagName==="BUTTON"&&FAKE_AD_TEXT_RE.test(text)){
+        el.remove();
+        continue;
+      }
       if(pos!=="fixed"&&pos!=="absolute")continue;
       var z=parseInt(st.zIndex,10)||0;
       var rect=el.getBoundingClientRect();
       var area=rect.width*rect.height;
       var href=(el.tagName==="A"?(el.getAttribute("href")||""):"");
-      var text=(el.textContent||"").slice(0,220);
       var isAdAnchor=Boolean(href&&AD_URL_RE.test(href));
-      var isFakeOverlay=area>=minArea&&(z>=10||parseFloat(st.opacity)===0||FAKE_AD_TEXT_RE.test(text));
-      var isInvisibleCover=area>=minArea&&parseFloat(st.opacity)===0;
-      if(isAdAnchor||isInvisibleCover||(isFakeOverlay&&FAKE_AD_TEXT_RE.test(text))||(isFakeOverlay&&el.tagName==="A")){
+      var isSkipOverlay=FAKE_AD_TEXT_RE.test(text)&&(area>=minArea||z>=10);
+      var isInvisibleCover=area>=minArea&&(parseFloat(st.opacity)===0||(z>=50&&!text&&el.tagName==="A"));
+      if(isAdAnchor||isSkipOverlay||isInvisibleCover){
         el.remove();
       }
     }
@@ -1274,11 +1289,23 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
         }
       },
       text(chunk) {
-        if (!inScript || scriptRemoved) return;
+        if (!inScript) return;
+        if (scriptRemoved) {
+          chunk.replace("");
+          if (chunk.lastInTextNode) {
+            inScript = false;
+            scriptTail = "";
+          }
+          return;
+        }
         const combined = scriptTail + chunk.text;
         if (AD_INLINE_TOKEN_RE.test(combined)) {
           chunk.replace("");
           scriptRemoved = true;
+          if (chunk.lastInTextNode) {
+            inScript = false;
+            scriptTail = "";
+          }
           return;
         }
         // Solo conservar una cola breve (128 bytes) para detectar tokens partidos entre chunks

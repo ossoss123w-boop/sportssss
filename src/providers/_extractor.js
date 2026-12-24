@@ -423,13 +423,13 @@ export async function unwrapUrlToHls(
   exacto = true,
   options = {}
 ) {
-  const { signal = null, onRejectedHost = null } = options;
+  const { signal = null, onRejectedHost = null, fallbackOnFail = false } = options;
   const results = [];
   const seen = new Set();
 
   const walk = async (url, ref, depth = 0) => {
     if (signal?.aborted) return;
-    if (!url || seen.has(url) || depth > 5 || !isCloudflareSafeUrl(url)) return;
+    if (!url || seen.has(url) || depth > 3 || !isCloudflareSafeUrl(url)) return;
     seen.add(url);
 
     if (/\.m3u8(\?|$)/i.test(url)) {
@@ -452,7 +452,7 @@ export async function unwrapUrlToHls(
       const resp = await fetchWithTimeout(
         buildProxyUrl(url, ref || providerMeta.origen),
         {},
-        4500,
+        3200,
         signal
       );
       if (resp.status === 403) {
@@ -470,10 +470,8 @@ export async function unwrapUrlToHls(
 
       if (directMedia.length === 0) {
         const iframes = found.filter((s) => s.tipo === "iframe").slice(0, 2);
-        if (depth < 5 && iframes.length > 0) {
-          for (const ifr of iframes) {
-            await walk(ifr.rawUrl, url, depth + 1);
-          }
+        if (depth < 3 && iframes.length > 0) {
+          await Promise.allSettled(iframes.map((ifr) => walk(ifr.rawUrl, url, depth + 1)));
         }
         // Keep clean deepest embed iframe as exact-match fallback
         if (results.length === 0 && iframes.length > 0) {
@@ -500,6 +498,30 @@ export async function unwrapUrlToHls(
   };
 
   await walk(targetUrl, referer, 0);
+
+  // Nunca perder un embed ya emparejado exactamente (p. ej. si el paso intermedio da 403/timeout)
+  if (
+    fallbackOnFail &&
+    results.length === 0 &&
+    !signal?.aborted &&
+    isCloudflareSafeUrl(targetUrl) &&
+    !NOISE_URL_HINT.test(targetUrl)
+  ) {
+    results.push({
+      proveedorId: providerMeta.id,
+      proveedor: providerMeta.nombre,
+      canal: canalLabel || providerMeta.nombre,
+      tipo: "iframe",
+      url: targetUrl,
+      rawUrl: targetUrl,
+      referer: referer || providerMeta.origen,
+      calidad: calidadHint,
+      idioma: providerMeta.idiomaDefault || "EN",
+      exacto,
+      verificado: false,
+    });
+  }
+
   return results;
 }
 
@@ -693,9 +715,11 @@ export async function probeHlsSource(source, options = {}) {
 export async function resolverFuente(evento, providerMeta, searchUrls, options = {}) {
   const { signal = null, onRejectedHost = null } = options;
   const queryText = [evento.local, evento.visitante].filter(Boolean).join(" ") || evento.liga || "";
-  const candidates = Array.isArray(searchUrls)
-    ? searchUrls
-    : [providerMeta.buildSearchHurl(queryText, evento)];
+  const candidates = (
+    Array.isArray(searchUrls)
+      ? searchUrls
+      : [providerMeta.buildSearchHurl(queryText, evento)]
+  ).slice(0, 3);
 
   const aggregated = [];
   const seenUrls = new Set();
@@ -708,62 +732,70 @@ export async function resolverFuente(evento, providerMeta, searchUrls, options =
     }
   };
 
-  for (const pageUrl of candidates) {
-    if (signal?.aborted || aggregated.length >= MAX_SOURCES) break;
-    try {
-      const resp = await fetchWithTimeout(
-        buildProxyUrl(pageUrl, providerMeta.origen),
-        {},
-        5000,
-        signal
-      );
-      if (resp.status === 403) {
-        const blocked = await inspectProxyForbidden(resp, pageUrl, "proxy");
-        if (blocked?.rejectedHost) onRejectedHost?.(blocked);
-        continue;
-      }
-      if (!resp.ok) continue;
-      const html = await resp.text();
-
-      // Strict matching: only follow anchor links on the schedule page that match BOTH teams/event!
-      const eventLinks = findMatchingEventLinks(html, pageUrl, evento);
-      for (const evLink of eventLinks) {
-        if (signal?.aborted || aggregated.length >= MAX_SOURCES) break;
-        const unwrapped = await unwrapUrlToHls(
-          evLink,
-          pageUrl,
-          providerMeta,
-          providerMeta.nombre,
-          "720p",
-          true,
-          { signal, onRejectedHost }
+  await Promise.allSettled(
+    candidates.map(async (pageUrl) => {
+      if (signal?.aborted) return;
+      try {
+        const resp = await fetchWithTimeout(
+          buildProxyUrl(pageUrl, providerMeta.origen),
+          {},
+          3200,
+          signal
         );
-        for (const s of unwrapped) {
-          pushUnique(s);
+        if (resp.status === 403) {
+          const blocked = await inspectProxyForbidden(resp, pageUrl, "proxy");
+          if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+          return;
         }
-      }
+        if (!resp.ok) return;
+        const html = await resp.text();
 
-      // Only extract direct iframes/m3u8 on the page itself if the page URL or title itself matches the event
-      const pageTitleMatch = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "";
-      if (
-        aggregated.length === 0 &&
-        scoreStrictEventMatch(`${pageTitleMatch} ${pageUrl}`, evento) > 0
-      ) {
-        const direct = extractEmbedSourcesFromHtml(
-          html,
-          pageUrl,
-          providerMeta,
-          providerMeta.nombre,
-          true
-        );
-        for (const src of direct) {
-          pushUnique(src);
+        // Strict matching: only follow anchor links on the schedule page that match BOTH teams/event!
+        const eventLinks = findMatchingEventLinks(html, pageUrl, evento).slice(0, 3);
+        if (eventLinks.length > 0 && !signal?.aborted) {
+          const unwrappedList = await Promise.allSettled(
+            eventLinks.map((evLink) =>
+              unwrapUrlToHls(
+                evLink,
+                pageUrl,
+                providerMeta,
+                providerMeta.nombre,
+                "720p",
+                true,
+                { signal, onRejectedHost, fallbackOnFail: true }
+              )
+            )
+          );
+          for (const res of unwrappedList) {
+            if (res.status !== "fulfilled") continue;
+            for (const s of res.value) {
+              pushUnique(s);
+            }
+          }
         }
+
+        // Only extract direct iframes/m3u8 on the page itself if the page URL or title itself matches the event
+        const pageTitleMatch = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "";
+        if (
+          aggregated.length === 0 &&
+          scoreStrictEventMatch(`${pageTitleMatch} ${pageUrl}`, evento) > 0
+        ) {
+          const direct = extractEmbedSourcesFromHtml(
+            html,
+            pageUrl,
+            providerMeta,
+            providerMeta.nombre,
+            true
+          );
+          for (const src of direct) {
+            pushUnique(src);
+          }
+        }
+      } catch {
+        // skip failing URL
       }
-    } catch {
-      // skip failing URL
-    }
-  }
+    })
+  );
 
   return aggregated.slice(0, MAX_SOURCES);
 }

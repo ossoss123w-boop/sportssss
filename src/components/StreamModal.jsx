@@ -89,7 +89,7 @@ export default function StreamModal({
   const [fallidos, setFallidos] = useState(() => new Set());
   const [nivelesCalidad, setNivelesCalidad] = useState([]);
   const [nivelCalidad, setNivelCalidad] = useState(-1);
-  const [modoEmbed, setModoEmbed] = useState("sandbox");
+  const [modoEmbedOverride, setModoEmbedOverride] = useState(null);
   const [iframeReloadKey, setIframeReloadKey] = useState(0);
   const [resolucionEnVivo, setResolucionEnVivo] = useState("");
 
@@ -163,7 +163,7 @@ export default function StreamModal({
     setFallidos(new Set());
     setNivelesCalidad([]);
     setNivelCalidad(-1);
-    setModoEmbed("sandbox");
+    setModoEmbedOverride(null);
     setResolucionEnVivo("");
     limpiarWatchdog();
     limpiarIframeTimer();
@@ -498,6 +498,27 @@ export default function StreamModal({
     setHlsFullMode(false);
   }, [fuenteActiva?.url, evento?.id]);
 
+  const fuenteUrlKey = fuenteActiva?.url || "";
+  const fuenteRawKey = fuenteActiva?.rawUrl || "";
+  const fuenteRefererKey = fuenteActiva?.referer || "";
+  const fuenteTipoKey = fuenteActiva?.tipo || "";
+  const fuenteProvKey = fuenteActiva?.proveedorId || "";
+
+  const isDaddyLikeEmbed =
+    fuenteProvKey === "daddylive" ||
+    /dembed\.st|thedaddy\.|dlstreams\./i.test(fuenteRawKey || fuenteUrlKey);
+  const defaultModoEmbed = isDaddyLikeEmbed ? "sandbox" : "proxy";
+  const modoEmbed =
+    modoEmbedOverride && modoEmbedOverride.key === fuenteUrlKey
+      ? modoEmbedOverride.mode
+      : defaultModoEmbed;
+  const setModoEmbed = useCallback(
+    (mode) => {
+      setModoEmbedOverride({ key: fuenteUrlKey, mode });
+    },
+    [fuenteUrlKey]
+  );
+
   // Timer de 5 s para embeds iframe (distinto del error HLS) y escucha de 403 por postMessage
   // (1 sola petición total al Worker: sin HEAD ni doble GET).
   useEffect(() => {
@@ -505,7 +526,7 @@ export default function StreamModal({
     setIframeAviso("");
     setProxyBlockedHost(null);
 
-    if (!evento || !fuenteActiva || esReproductorHtml5) {
+    if (!evento?.id || !fuenteUrlKey || esReproductorHtml5) {
       return undefined;
     }
 
@@ -517,7 +538,11 @@ export default function StreamModal({
       );
     }, FAILOVER_TIMEOUT_MS);
 
-    const proxyUrl = buildSafeProxyEmbedUrl(fuenteActiva);
+    const proxyUrl = buildSafeProxyEmbedUrl({
+      url: fuenteUrlKey,
+      rawUrl: fuenteRawKey,
+      referer: fuenteRefererKey,
+    });
     let expectedWorkerOrigin = getWorkerOrigin();
     if (proxyUrl && typeof window !== "undefined") {
       try {
@@ -543,7 +568,7 @@ export default function StreamModal({
       if (rejectedHost) {
         console.warn(
           `[BYMONTANA][iframe-proxy] 403 bloqueado — rejectedHost: "${rejectedHost}" (${message})`,
-          fuenteActiva.rawUrl || fuenteActiva.url
+          fuenteRawKey || fuenteUrlKey
         );
       }
       const info = { rejectedHost: rejectedHost || "(desconocido)", message };
@@ -567,7 +592,17 @@ export default function StreamModal({
         }
       }
     };
-  }, [evento, fuenteActiva, esReproductorHtml5, modoEmbed, limpiarIframeTimer, onRejectedHost]);
+  }, [
+    evento?.id,
+    fuenteUrlKey,
+    fuenteRawKey,
+    fuenteRefererKey,
+    fuenteTipoKey,
+    esReproductorHtml5,
+    modoEmbed,
+    limpiarIframeTimer,
+    onRejectedHost,
+  ]);
 
   // Conectar botones multimedia y cambio de canal/servidor del mando Smart TV
   useEffect(() => {

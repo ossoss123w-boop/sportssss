@@ -10,7 +10,10 @@ const provider = {
     return "https://rojadirectatv.icu/";
   },
   async buscar(evento, options = {}) {
-    return resolverFuente(evento, this, ["https://rojadirectatv.icu/"], options);
+    return resolverFuente(evento, this, [
+      "https://rojadirectatv.icu/",
+      "https://tvrojadirecta.me/",
+    ], options);
   },
 };
 

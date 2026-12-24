@@ -198,8 +198,34 @@ function setCachedEventSources(key, fuentes) {
   });
 }
 
+function sortFuentesList(fuentes) {
+  return [...fuentes].sort((a, b) => {
+    const tierDiff = rankFuente(a) - rankFuente(b);
+    if (tierDiff !== 0) return tierDiff;
+    const calDiff = rankCalidad(a) - rankCalidad(b);
+    if (calDiff !== 0) return calDiff;
+    const scoreDiff = (b.rankingScore ?? -1) - (a.rankingScore ?? -1);
+    if (scoreDiff !== 0) return scoreDiff;
+    return rankProveedor1080(a.proveedorId) - rankProveedor1080(b.proveedorId);
+  });
+}
+
+const FAST_PRIORITY_IDS = new Set([
+  "daddylive",
+  "ppv-st",
+  "tarjetarojatv",
+  "pelota-libre",
+  "futbol-libre",
+  "rojadirecta",
+  "pirlotv",
+  "yalla-shoot",
+  "kooralive",
+  "kora4live",
+  "bein-match",
+]);
+
 export async function buscarFuentesEvento(evento, options = {}) {
-  const { signal = null, onRejectedHost = null, forceRefresh = false } = options;
+  const { signal = null, onRejectedHost = null, onProgress = null, forceRefresh = false } = options;
   if (signal?.aborted) return [];
 
   const cacheKey = String(evento?.id || `${evento?.deporte || ""}:${evento?.titulo || ""}`).trim();
@@ -208,10 +234,17 @@ export async function buscarFuentesEvento(evento, options = {}) {
     if (cached) return cached;
   }
 
-  const rankingData = await fetchProviderRanking({ signal });
+  // No bloquear la apertura más de 400 ms esperando el ranking si aún no está cacheado
+  const rankingData = await Promise.race([
+    fetchProviderRanking({ signal }),
+    new Promise((resolve) => setTimeout(() => resolve({ targets: {} }), 400)),
+  ]);
   const rankingMap = rankingData?.targets || {};
 
   const candidatos = [...porDeporte(evento.deporte)].sort((a, b) => {
+    const fastA = FAST_PRIORITY_IDS.has(a.id) ? 0 : 1;
+    const fastB = FAST_PRIORITY_IDS.has(b.id) ? 0 : 1;
+    if (fastA !== fastB) return fastA - fastB;
     const scoreA = getProviderScore(rankingMap, a.id);
     const scoreB = getProviderScore(rankingMap, b.id);
     if (scoreA !== scoreB) return scoreB - scoreA;
@@ -221,37 +254,51 @@ export async function buscarFuentesEvento(evento, options = {}) {
   const fuentes = [];
   const vistas = new Set();
 
-  // Fan-out en lotes de 6 para no saturar navegadores de Smart TV ni subrequests
-  const BATCH_SIZE = 6;
-  for (let i = 0; i < candidatos.length; i += BATCH_SIZE) {
-    if (signal?.aborted) return [];
-    const batch = candidatos.slice(i, i + BATCH_SIZE);
-    const resultados = await Promise.allSettled(
-      batch.map((prov) => prov.buscar(evento, { signal, onRejectedHost }))
-    );
-
-    for (const res of resultados) {
-      if (res.status !== "fulfilled" || !Array.isArray(res.value)) continue;
-      for (const f of res.value) {
-        // Deduplicación estricta por URL normalizada preservando respaldos de la misma calidad
-        const clave = normalizeDedupeUrl(f.rawUrl || f.url);
-        if (clave && !vistas.has(clave)) {
-          vistas.add(clave);
-          fuentes.push({
-            ...f,
-            rankingScore: getProviderScore(rankingMap, f.proveedorId),
-          });
-        }
+  const appendBatchResults = (items = []) => {
+    let added = false;
+    for (const f of items) {
+      // Deduplicación estricta por URL normalizada preservando respaldos de la misma calidad
+      const clave = normalizeDedupeUrl(f.rawUrl || f.url);
+      if (clave && !vistas.has(clave)) {
+        vistas.add(clave);
+        fuentes.push({
+          ...f,
+          rankingScore: getProviderScore(rankingMap, f.proveedorId),
+        });
+        added = true;
       }
     }
+    if (added && onProgress && !signal?.aborted) {
+      onProgress(sortFuentesList(fuentes));
+    }
+  };
+
+  // 2 oleadas rápidas con streaming en vivo según responde cada proveedor (~1-3 s los primeros)
+  const WAVE_SIZE = 11;
+  for (let i = 0; i < candidatos.length; i += WAVE_SIZE) {
+    if (signal?.aborted) return [];
+    const wave = candidatos.slice(i, i + WAVE_SIZE);
+    await Promise.allSettled(
+      wave.map(async (prov) => {
+        if (signal?.aborted) return;
+        try {
+          const res = await prov.buscar(evento, { signal, onRejectedHost });
+          if (Array.isArray(res) && res.length > 0 && !signal?.aborted) {
+            appendBatchResults(res);
+          }
+        } catch {
+          // ignorar proveedor fallido
+        }
+      })
+    );
   }
 
   if (signal?.aborted) return [];
 
-  // Sondear hasta 24 candidatos HLS via /api/hls (modo económico por defecto)
+  // Sondear hasta 12 candidatos HLS en paralelo con timeout corto (2.5 s) para confirmar 1080p sin frenar
   const hlsIndices = [];
   fuentes.forEach((f, idx) => {
-    if (f.tipo === "hls" && hlsIndices.length < 24) {
+    if (f.tipo === "hls" && hlsIndices.length < 12) {
       hlsIndices.push(idx);
     }
   });
@@ -261,7 +308,12 @@ export async function buscarFuentesEvento(evento, options = {}) {
     if (signal?.aborted) return [];
     const slice = hlsIndices.slice(i, i + PROBE_BATCH);
     const probes = await Promise.allSettled(
-      slice.map((idx) => probeHlsSource(fuentes[idx], { signal, onRejectedHost }))
+      slice.map((idx) =>
+        Promise.race([
+          probeHlsSource(fuentes[idx], { signal, onRejectedHost }),
+          new Promise((resolve) => setTimeout(() => resolve(fuentes[idx]), 2500)),
+        ])
+      )
     );
     probes.forEach((res, j) => {
       if (res.status === "fulfilled" && res.value) {
@@ -270,19 +322,11 @@ export async function buscarFuentesEvento(evento, options = {}) {
     });
   }
 
-  fuentes.sort((a, b) => {
-    const tierDiff = rankFuente(a) - rankFuente(b);
-    if (tierDiff !== 0) return tierDiff;
-    const calDiff = rankCalidad(a) - rankCalidad(b);
-    if (calDiff !== 0) return calDiff;
-    const scoreDiff = (b.rankingScore ?? -1) - (a.rankingScore ?? -1);
-    if (scoreDiff !== 0) return scoreDiff;
-    return rankProveedor1080(a.proveedorId) - rankProveedor1080(b.proveedorId);
-  });
+  const sorted = sortFuentesList(fuentes);
 
-  if (!signal?.aborted && cacheKey && fuentes.length > 0) {
-    setCachedEventSources(cacheKey, fuentes);
+  if (!signal?.aborted && cacheKey && sorted.length > 0) {
+    setCachedEventSources(cacheKey, sorted);
   }
 
-  return fuentes;
+  return sorted;
 }
