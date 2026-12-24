@@ -90,6 +90,7 @@ export default function StreamModal({
   const [nivelesCalidad, setNivelesCalidad] = useState([]);
   const [nivelCalidad, setNivelCalidad] = useState(-1);
   const [modoEmbed, setModoEmbed] = useState("sandbox");
+  const [iframeReloadKey, setIframeReloadKey] = useState(0);
   const [resolucionEnVivo, setResolucionEnVivo] = useState("");
 
   const videoRef = useRef(null);
@@ -262,7 +263,6 @@ export default function StreamModal({
     setReproduciendoConfirmado(false);
     setNivelesCalidad([]);
     setNivelCalidad(-1);
-    setModoEmbed("sandbox");
     setResolucionEnVivo("");
 
     if (!evento || !fuenteActiva || !esReproductorHtml5) {
@@ -907,7 +907,7 @@ export default function StreamModal({
               ) : (
                 <iframe
                   ref={iframeRef}
-                  key={`${fuenteActiva.url}-${modoEmbed}`}
+                  key={`${fuenteActiva.url}-${modoEmbed}-${iframeReloadKey}`}
                   src={
                     modoEmbed === "proxy" && buildSafeProxyEmbedUrl(fuenteActiva)
                       ? buildSafeProxyEmbedUrl(fuenteActiva)
@@ -1172,6 +1172,22 @@ export default function StreamModal({
                       Siguiente servidor
                     </button>
                   )}
+                  {!esReproductorHtml5 && (
+                    <button
+                      type="button"
+                      data-focusable="true"
+                      onClick={() => {
+                        setIframeAviso("");
+                        setProxyBlockedHost(null);
+                        setIframeReloadKey((k) => k + 1);
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Recargar
+                    </button>
+                  )}
+
                   <a
                     href={fuenteActiva.rawUrl || fuenteActiva.url}
                     target="_blank"

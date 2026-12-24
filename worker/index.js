@@ -109,6 +109,14 @@ const ALLOWED_HOSTS = [
   "futbolperu.online",
   "enpelotas.online",
   "as-kooora.com",
+  "depelotas.site",
+  "methstreamstv.site",
+  "total-sportek.cfd",
+  "shoot.land",
+  "yalla4.website",
+  "korahd.net",
+  "tarjetarojatv.gold",
+  "streameastcoast.com",
 ];
 
 /**
