@@ -523,7 +523,7 @@ function sanitizeReferer(rawRef, fallbackOrigin) {
   }
 }
 
-function buildUpstreamHeaders(targetUrl, referer, extraContentType = "", rangeHeader = "", clientUa = "", clientLang = "", method = "GET") {
+function buildUpstreamHeaders(targetUrl, referer, extraContentType = "", rangeHeader = "", clientUa = "", clientLang = "", method = "GET", clientAccept = "") {
   const u = new URL(targetUrl);
   const effectiveRef = sanitizeReferer(referer, u.origin);
   let effectiveOrigin = u.origin;
@@ -537,10 +537,16 @@ function buildUpstreamHeaders(targetUrl, referer, extraContentType = "", rangeHe
     typeof clientLang === "string" && /^[a-zA-Z0-9,;=.\s-]{2,64}$/.test(clientLang.trim())
       ? clientLang.trim()
       : "es-ES,es;q=0.9,en;q=0.8,ar;q=0.7";
+  const safeAccept =
+    typeof clientAccept === "string" &&
+    clientAccept.trim().length > 0 &&
+    clientAccept.trim().length <= 256 &&
+    !/[\r\n]/.test(clientAccept)
+      ? clientAccept.trim()
+      : "text/html,application/xhtml+xml,application/xml;q=0.9,application/vnd.apple.mpegurl,application/x-mpegURL,*/*;q=0.8";
   const headers = {
     "User-Agent": userAgent,
-    Accept:
-      "text/html,application/xhtml+xml,application/xml;q=0.9,application/vnd.apple.mpegurl,application/x-mpegURL,*/*;q=0.8",
+    Accept: safeAccept,
     "Accept-Language": safeLang,
     Referer: effectiveRef,
   };
@@ -573,6 +579,7 @@ async function fetchWithSafeRedirects(initialUrl, workerOrigin, referer, options
   const rangeHeader = options.range || "";
   const clientUa = options.clientUa || "";
   const clientLang = options.clientLang || "";
+  const clientAccept = options.clientAccept || "";
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
     const controller = new AbortController();
@@ -581,7 +588,7 @@ async function fetchWithSafeRedirects(initialUrl, workerOrigin, referer, options
     try {
       response = await fetch(currentUrl, {
         method,
-        headers: buildUpstreamHeaders(currentUrl, referer, contentType, rangeHeader, clientUa, clientLang, method),
+        headers: buildUpstreamHeaders(currentUrl, referer, contentType, rangeHeader, clientUa, clientLang, method, clientAccept),
         body,
         redirect: "manual",
         signal: controller.signal,
@@ -1998,6 +2005,7 @@ export default {
         range: request.headers.get("range") || "",
         clientUa,
         clientLang,
+        clientAccept: request.headers.get("Accept") || "",
       });
       if (!fetched.ok) {
         return proxyBlockedResponse(fetched.check, {

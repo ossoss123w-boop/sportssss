@@ -1188,7 +1188,7 @@ export default function StreamModal({
                 <div className="space-y-1.5 rounded-lg border border-white/8 bg-[#10151E] px-3 py-2 text-xs text-zinc-400">
                   <p>
                     {modoEmbed === "proxy"
-                      ? "Túnel Proxy Pro activo (sandbox sin popups ni redirección superior): el iframe y la app están en orígenes distintos, así que el riesgo residual se limita al origen del proxy."
+                      ? "Túnel Proxy Pro activo (sandbox sin popups ni redirección superior). Si la fuente muestra «Verification failed» (antibot del servidor), pulsa «Siguiente servidor» o «Abrir fuente original»."
                       : modoEmbed === "sandbox"
                       ? "Modo Anti-Popups activo (sandbox estricto sin popups ni redirección superior). Si el reproductor no arranca, cambia a «Directo» o «Túnel Proxy Pro»."
                       : "Modo Directo compatible (ideal para Turnstile, DaddyLive y reproductores sin bloqueo). Si sale error o en negro, cambia a «Túnel Proxy Pro» o pulsa «Siguiente servidor»."}
