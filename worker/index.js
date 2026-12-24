@@ -85,6 +85,7 @@ const ALLOWED_HOSTS = [
   "thedaddy.pk",
   "thedaddy.li",
   "dlstreams.pk",
+  "dembed.st",
   "streameast24.st",
   "gostreameast.one",
   "vipbox.ga",
@@ -99,6 +100,15 @@ const ALLOWED_HOSTS = [
   "totalsportekplus.me",
   "sportlemon.net",
   "tiz-cycling.tv",
+  // Embeds/mirrors devueltos por las agendas de tus propios adaptadores (según tus capturas)
+  "imatchtv.site",
+  "tvrojadirecta.me",
+  "futbollibreaqui.org",
+  "tarjetaroja.info",
+  "koorativ.info",
+  "futbolperu.online",
+  "enpelotas.online",
+  "as-kooora.com",
 ];
 
 /**

@@ -782,24 +782,31 @@ export default function StreamModal({
             </div>
           )}
 
-          {(proxyBlockedHost || rejectedHosts.length > 0) && (
+          {proxyBlockedHost?.rejectedHost && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-400/25 bg-red-400/10 px-3.5 py-2 text-xs text-red-200">
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-300" />
                 <span>
-                  Bloqueado por lista blanca (403) — añade a{" "}
+                  Señal actual bloqueada (403) — añade a{" "}
                   <code className="font-mono text-red-100">ALLOWED_HOSTS</code>:
                 </span>
                 <strong className="font-mono text-white">
-                  {Array.from(
-                    new Set([
-                      ...(proxyBlockedHost?.rejectedHost ? [proxyBlockedHost.rejectedHost] : []),
-                      ...rejectedHosts,
-                    ])
-                  ).join(", ")}
+                  {proxyBlockedHost.rejectedHost}
                 </strong>
               </span>
             </div>
+          )}
+
+          {!proxyBlockedHost?.rejectedHost && rejectedHosts.length > 0 && (
+            <details className="mb-3 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[11px] text-zinc-400">
+              <summary className="cursor-pointer select-none font-medium text-zinc-300">
+                {rejectedHosts.length} dominio(s) externo(s) omitido(s) por{" "}
+                <code className="font-mono text-zinc-200">ALLOWED_HOSTS</code>
+              </summary>
+              <p className="mt-1 break-all font-mono text-zinc-400">
+                {rejectedHosts.join(", ")}
+              </p>
+            </details>
           )}
 
           {iframeAviso && !esReproductorHtml5 && !proxyBlockedHost && (
