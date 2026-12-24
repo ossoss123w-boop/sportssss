@@ -1,131 +1,2010 @@
-import {
-  CORS_HEADERS,
-  EMBED_FRAME_HEADERS,
-  proxyFetch,
-  rewriteEmbedHtml,
-  rewriteM3u8Manifest,
-} from "../server/proxy-core.js";
+/**
+ * BYMONTANA Sports — Cloudflare Worker autónomo (ES Modules) — Fase 1B
+ *
+ * Despliegue automático: conectado desde GitHub a Cloudflare Workers Builds
+ * mediante `wrangler.toml` (main = "worker/index.js"). No tiene imports
+ * relativos ni dependencias externas.
+ *
+ * Recursos configurados en wrangler.toml:
+ *   - Binding KV: RANKING_KV (ID: f4e218474f254e369e790f284d4ad576)
+ *   - Cron Trigger: *\/10 * * * * (144 escrituras KV/día, bajo el tope de 1.000/día)
+ *
+ * Capacidades Fase 1B:
+ *   - /api/health y /api/ranking con caché de 90 s (Map en *.workers.dev, caches.default en dominio propio).
+ *   - /api/proxy con validación SSRF fail-closed (ALLOWED_HOSTS + subdominios + bloqueo de IPs privadas),
+ *     redirect: "manual" revalidando cada salto, HTMLRewriter en streaming de una sola pasada,
+ *     sanitizador anti-popups y shim ligero que excluye segmentos en modo económico.
+ *   - /api/hls en modo económico por defecto (solo manifiestos, #EXT-X-KEY y #EXT-X-MAP; segmentos directos
+ *     salvo ?full=1), con clasificación honesta A/B/C (abierto / token-en-URL / DRM).
+ */
+
+// -----------------------------------------------------------------------------
+// 1. Configuración editable (CORS, lista blanca SSRF fail-closed y targets)
+// -----------------------------------------------------------------------------
+
+const RANKING_KV_KEY = "ranking:v1";
+const RANKING_CACHE_TTL_MS = 90 * 1000;
+const RANKING_CACHE_TTL_SECONDS = 90;
+const MAX_MEMORY_CACHE_ENTRIES = 100;
+const MAX_HEALTH_TARGETS = 35;
+const HEALTH_FETCH_TIMEOUT_MS = 4500;
+const MAX_HEALTH_SUBREQUESTS = 40;
+const MAX_ROLLING_SAMPLES = 24;
+
+const PROXY_FETCH_TIMEOUT_MS = 7000;
+const MAX_REDIRECT_HOPS = 5;
+const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
+const MAX_HTML_BYTES = 5 * 1024 * 1024;
+const MAX_PROXY_POST_BYTES = 1 * 1024 * 1024;
+const MANIFEST_CACHE_TTL_SECONDS = 4;
+const MANIFEST_CACHE_TTL_MS = MANIFEST_CACHE_TTL_SECONDS * 1000;
+
+/**
+ * Orígenes permitidos para CORS.
+ * Los subdominios ais-dev / ais-pre de AI Studio se validan por regex HTTPS estricta,
+ * nunca mediante subcadenas truncadas ni .includes().
+ * El propio origen del Worker (p. ej. https://sportssss.ossoss123w.workers.dev) siempre
+ * se permite automáticamente mediante `origin === workerOrigin`.
+ * NOTA: Origin y Referer pueden falsificarse fuera del navegador; es disuasión, no autenticación.
+ */
+const ALLOWED_ORIGINS = [
+  // Origen de GitHub Pages asociado al repo https://github.com/ossoss123w-boop/sportsss
+  "https://ossoss123w-boop.github.io",
+
+  // Previews y desarrollo de Google AI Studio (regex estricta HTTPS)
+  /^https:\/\/ais-dev-[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app$/i,
+  /^https:\/\/ais-pre-[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app$/i,
+];
+
+/**
+ * Lista blanca SSRF (fail-closed): si queda vacía, /api/proxy y /api/hls devuelven 403.
+ * Se permiten coincidencia exacta y subdominios (hostname === h || hostname.endsWith("." + h)).
+ * Si un CDN secundario devuelve 403, revisa `rejectedHost` en el JSON de respuesta.
+ */
+const ALLOWED_HOSTS = [
+  "api.ppv.st",
+  "api.wqxag.com",
+  "tarjetarojatv.uk",
+  "rojadirectatv.icu",
+  "futbollibrehoy.org",
+  "futbollibretv.world",
+  "pelotalibretotal.org",
+  "pirlo.store",
+  "pelotalibretv.nl",
+  "yalla-shoot.trade",
+  "yallashoot.store",
+  "yallalive.st",
+  "nkorat.net",
+  "yalla3.club",
+  "kora4live.com",
+  "kora-tv.tv",
+  "koora365.com",
+  "hdbeinmatch.com",
+  "beiinmatch.club",
+  "thedaddy.pk",
+  "thedaddy.li",
+  "streameast24.st",
+  "vipbox.ga",
+  "liveleagues.st",
+];
+
+/**
+ * Los 22 adaptadores actuales del proyecto (máximo 35 URLs por ejecución de Cron).
+ * scheduled() salta automáticamente cualquier entrada con "TODO" o sin URL http(s) válida.
+ */
+const HEALTH_TARGETS = [
+  // APIs JSON / Endpoints directos
+  { id: "ppv-st", healthUrl: "https://api.ppv.st/api/streams" },
+  { id: "pelota-libre", healthUrl: "https://api.wqxag.com/diaries.json" },
+  { id: "tarjetarojatv", healthUrl: "https://www.tarjetarojatv.uk/agendarojatx.json" },
+
+  // Adaptadores en Español (en ALLOWED_HOSTS)
+  { id: "futbol-libre", healthUrl: "https://futbollibrehoy.org/" },
+  { id: "rojadirecta", healthUrl: "https://rojadirectatv.icu/" },
+  { id: "pirlotv", healthUrl: "https://pirlo.store/" },
+
+  // Adaptadores en Árabe (en ALLOWED_HOSTS)
+  { id: "yalla-shoot", healthUrl: "https://yalla-shoot.trade/matches-today/" },
+  { id: "kooralive", healthUrl: "https://yallalive.st/today-matches/" },
+  { id: "kora4live", healthUrl: "https://kora4live.com/today-matches/" },
+  { id: "bein-match", healthUrl: "https://hdbeinmatch.com/" },
+
+  // Adaptadores en Inglés / Global (en ALLOWED_HOSTS)
+  { id: "daddylive", healthUrl: "https://thedaddy.pk/" },
+  { id: "streameast", healthUrl: "https://www.streameast24.st/home2" },
+  { id: "vipbox", healthUrl: "https://vipbox.ga/livenow-schedule" },
+  { id: "vipleague", healthUrl: "https://liveleagues.st/" },
+
+  // Adaptadores pendientes de URL ligera y alta en ALLOWED_HOSTS (omitidos por scheduled())
+  { id: "fawanews", healthUrl: "TODO: confirmar ruta ligera HTTPS y añadir dominio a ALLOWED_HOSTS" },
+  { id: "sportsurge", healthUrl: "TODO: confirmar ruta ligera y añadir sportsurge.uno a ALLOWED_HOSTS" },
+  { id: "methstreams", healthUrl: "TODO: confirmar ruta ligera y añadir methstreamstv.cc a ALLOWED_HOSTS" },
+  { id: "crackstreams", healthUrl: "TODO: confirmar ruta ligera y añadir crackstreams.io a ALLOWED_HOSTS" },
+  { id: "buffstreams", healthUrl: "TODO: confirmar ruta ligera y añadir ms.buffstream.io a ALLOWED_HOSTS" },
+  { id: "totalsportek", healthUrl: "TODO: confirmar ruta ligera y añadir totalsportekplus.me a ALLOWED_HOSTS" },
+  { id: "sportlemon", healthUrl: "TODO: confirmar ruta ligera y añadir sportlemon.net a ALLOWED_HOSTS" },
+  { id: "tiz-cycling", healthUrl: "TODO: confirmar ruta ligera y añadir tiz-cycling.tv a ALLOWED_HOSTS" },
+];
+
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const TV_UA_RE = /(VIDAA|Tizen|web0S|WebOS|Android TV|SmartTV|SMART-TV|Hisense|BRAVIA|AFT|Roku|NetCast|Viera)/i;
+const TV_BROWSER_UA =
+  "Mozilla/5.0 (Linux; Android 11; SMART-TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+// Extensiones de segmentos de vídeo/audio excluidas del proxy en modo económico.
+// Coste: proxificar segmentos consume entre 600 y 1.800 req/h por espectador y agota la cuota.
+const SEGMENT_EXT_RE = /\.(?:ts|m4s|aac|mp4|cmfv|cmfa)(?:$|\?|#)/i;
+const PLAYLIST_EXT_RE = /\.m3u8(?:$|\?|#)/i;
+
+// CDNs seguros que deben cargarse directos (sin gastar subrequests ni cuota del Worker)
+const BYPASS_CDN_HOSTS = new Set([
+  "challenges.cloudflare.com",
+  "fonts.googleapis.com",
+  "fonts.gstatic.com",
+  "cdn.jsdelivr.net",
+  "unpkg.com",
+  "cdnjs.cloudflare.com",
+]);
+
+// Dominios de publicidad/popunder/rastreo para filtrar por URL corta (sin regex globales)
+const AD_SCRIPT_URL_RE =
+  /(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
+
+// Tokens breves para neutralizar scripts inline de popunders en HTMLRewriter
+const AD_INLINE_TOKEN_RE =
+  /(?:runPop|runAutoTag|aclib|popads|exoclick|juicyads|disable-devtool|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com)/i;
+
+// Tokens exactos de clase CSS (comparación mediante Set, nunca subcadenas)
+// Esto evita falsos positivos como header, load, loading, shadow, fade o read.
+const AD_CLASS_TOKENS = new Set([
+  "ad",
+  "ads",
+  "advert",
+  "advertisement",
+  "sponsor",
+  "popup",
+  "adsbygoogle",
+  "ad-banner",
+  "ad-container",
+  "ad-overlay",
+  "ad-slot",
+  "ad-unit",
+  "ad-wrapper",
+  "adsbox",
+  "adbox",
+  "banner-ad",
+  "clickjack",
+  "floating-ad",
+  "overlay-ad",
+  "pop-overlay",
+  "popunder",
+  "popup-ad",
+  "popup-overlay",
+  "preroll-ad",
+  "sponsor-banner",
+  "sticky-ad",
+]);
+
+// Parámetros de rastreo a eliminar de URLs
+const TRACKING_PARAMS = new Set([
+  "fbclid",
+  "gclid",
+  "dclid",
+  "msclkid",
+  "yclid",
+  "mc_eid",
+  "mc_cid",
+  "ref_src",
+  "igshid",
+  "_ga",
+  "_gl",
+]);
+
+const INLINE_OPACITY_ZERO_RE = /(?:^|;)\s*opacity\s*:\s*0(?:\.0+)?\s*(?:;|!|$)/i;
+const SAFE_CLICKJACK_TAGS = new Set(["a", "div", "span", "section", "aside", "ins"]);
+const ROOT_INLINE_EVENTS = ["onclick", "onmousedown", "onmouseup", "ontouchstart", "onauxclick"];
+
+const TOKEN_QUERY_PARAMS_RE =
+  /(?:^|[?&])(?:token|sig|signature|exp|expires|hdnts|wmsAuthSign|Policy|Key-Pair-Id|hash|auth|md5)=/i;
+const DRM_KEYFORMAT_RE =
+  /(?:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed|com\.apple\.streamingkeydelivery|9a04f079-9840-4286-ab92-e65be0885f95)/i;
+
+// -----------------------------------------------------------------------------
+// 2. Caché en memoria (fallback para *.workers.dev)
+// -----------------------------------------------------------------------------
+
+/**
+ * En *.workers.dev, caches.default NO lanza excepción: put() no guarda y match()
+ * devuelve siempre undefined. Por eso NO se usa try/catch para detectarlo; se
+ * calcula isWorkersDev dentro de fetch() a partir de new URL(request.url).hostname.
+ *
+ * IMPORTANTE: este Map en memoria muere automáticamente cuando Cloudflare recicla
+ * la instancia del Worker (solo persiste mientras la instancia esté caliente).
+ * Tiene un tope estricto de 100 entradas y expiración por TTL.
+ */
+const memoryCache = new Map();
+
+function getMemoryCache(key) {
+  const entry = memoryCache.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    memoryCache.delete(key);
+    return null;
+  }
+  memoryCache.delete(key);
+  memoryCache.set(key, entry);
+  return entry;
+}
+
+function setMemoryCache(key, body, contentType, ttlMs = RANKING_CACHE_TTL_MS) {
+  const now = Date.now();
+  for (const [k, v] of memoryCache.entries()) {
+    if (now >= v.expiresAt) memoryCache.delete(k);
+  }
+  while (memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    memoryCache.delete(oldestKey);
+  }
+  memoryCache.set(key, {
+    body,
+    contentType,
+    expiresAt: now + ttlMs,
+    storedAt: now,
+  });
+}
+
+// -----------------------------------------------------------------------------
+// 3. Utilidades CORS y respuestas JSON
+// -----------------------------------------------------------------------------
+
+function isAllowedOrigin(origin, workerOrigin) {
+  if (!origin || typeof origin !== "string") return false;
+  if (origin === workerOrigin) return true;
+
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  const normalized = parsed.origin;
+
+  for (const rule of ALLOWED_ORIGINS) {
+    if (typeof rule === "string") {
+      if (rule.includes("PLACEHOLDER-")) continue;
+      if (normalized === rule) return true;
+    } else if (rule instanceof RegExp) {
+      if (rule.test(normalized)) return true;
+    }
+  }
+  return false;
+}
+
+function buildCorsHeaders(origin, workerOrigin) {
+  const base = {
+    "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Accept, Range",
+    "Access-Control-Expose-Headers":
+      "Content-Length, Content-Type, X-Cache, X-BM-HLS-Mode, X-BM-Stream-Class, X-BM-Sanitizer",
+    Vary: "Origin",
+  };
+  if (origin && isAllowedOrigin(origin, workerOrigin)) {
+    return {
+      ...base,
+      "Access-Control-Allow-Origin": origin,
+    };
+  }
+  return base;
+}
+
+function jsonResponse(payload, status, extraHeaders = {}) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+      ...extraHeaders,
+    },
+  });
+}
+
+// -----------------------------------------------------------------------------
+// 4. Validación SSRF fail-closed y manejo manual de redirecciones
+// -----------------------------------------------------------------------------
+
+function normalizeHostname(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+}
+
+function isPrivateOrReservedIpv4(ip) {
+  const parts = ip.split(".").map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b] = parts;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+  if (a === 127) return true; // 127.0.0.0/8 (loopback)
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / metadata)
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 0 && parts[2] === 0) return true; // 192.0.0.0/24
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
+  if (a >= 224) return true; // multicast y reservado
+  return false;
+}
+
+function isPrivateOrReservedHost(hostname) {
+  if (!hostname) return true;
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname.endsWith(".local") ||
+    hostname.endsWith(".internal") ||
+    hostname.endsWith(".home.arpa")
+  ) {
+    return true;
+  }
+
+  // IPv4 estándar
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) {
+    return isPrivateOrReservedIpv4(hostname);
+  }
+
+  // Formas numéricas / hex / octales ambiguas
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(hostname)) {
+    return true;
+  }
+
+  // IPv6
+  if (hostname.includes(":")) {
+    if (hostname === "::" || hostname === "::1") return true;
+    const lower = hostname.toLowerCase();
+    // IPv4 mapeado en IPv6 (decimal o hex)
+    if (lower.startsWith("::ffff:")) {
+      const tail = lower.slice(7);
+      if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(tail)) {
+        return isPrivateOrReservedIpv4(tail);
+      }
+      const hexPair = tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (hexPair) {
+        const hi = parseInt(hexPair[1], 16);
+        const lo = parseInt(hexPair[2], 16);
+        const ipv4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+        return isPrivateOrReservedIpv4(ipv4);
+      }
+    }
+    const firstGroup = lower.split(":")[0] || "0";
+    const firstVal = parseInt(firstGroup, 16);
+    if (!Number.isNaN(firstVal)) {
+      if ((firstVal & 0xfe00) === 0xfc00) return true; // fc00::/7 (ULA)
+      if ((firstVal & 0xffc0) === 0xfe80) return true; // fe80::/10 (link-local)
+      if ((firstVal & 0xff00) === 0xff00) return true; // ff00::/8 (multicast)
+    }
+    return false;
+  }
+
+  // Hosts de una sola etiqueta sin punto (p. ej. "metadata")
+  if (!hostname.includes(".")) return true;
+  return false;
+}
+
+function isHostInAllowlist(hostname) {
+  if (!Array.isArray(ALLOWED_HOSTS) || ALLOWED_HOSTS.length === 0) {
+    return false;
+  }
+  const cleanHost = normalizeHostname(hostname);
+  for (const rawAllowed of ALLOWED_HOSTS) {
+    const allowed = normalizeHostname(rawAllowed);
+    if (!allowed) continue;
+    if (cleanHost === allowed || cleanHost.endsWith(`.${allowed}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateProxyTarget(rawUrl, workerOrigin) {
+  if (!Array.isArray(ALLOWED_HOSTS) || ALLOWED_HOSTS.length === 0) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Lista blanca ALLOWED_HOSTS vacía (fail-closed)",
+      rejectedHost: "",
+    };
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || "").trim());
+  } catch {
+    return { ok: false, status: 400, error: "URL inválida", rejectedHost: "" };
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return {
+      ok: false,
+      status: 403,
+      error: "Protocolo no permitido (solo http/https)",
+      rejectedHost: normalizeHostname(parsed.hostname),
+    };
+  }
+
+  if (parsed.username || parsed.password) {
+    return {
+      ok: false,
+      status: 403,
+      error: "No se permiten credenciales incrustadas en la URL",
+      rejectedHost: normalizeHostname(parsed.hostname),
+    };
+  }
+
+  const hostname = normalizeHostname(parsed.hostname);
+  let workerHostname = "";
+  try {
+    workerHostname = normalizeHostname(new URL(workerOrigin).hostname);
+  } catch {
+    workerHostname = "";
+  }
+
+  if (hostname === workerHostname || parsed.origin === workerOrigin) {
+    return {
+      ok: false,
+      status: 400,
+      error: "No se permite auto-proxy",
+      rejectedHost: hostname,
+    };
+  }
+
+  if (isPrivateOrReservedHost(hostname)) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Destino privado, loopback o reservado bloqueado",
+      rejectedHost: hostname,
+    };
+  }
+
+  if (!isHostInAllowlist(hostname)) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Host no permitido en ALLOWED_HOSTS",
+      rejectedHost: hostname,
+    };
+  }
+
+  return { ok: true, url: parsed.toString(), parsed, hostname };
+}
+
+function sanitizeReferer(rawRef, fallbackOrigin) {
+  if (!rawRef || typeof rawRef !== "string") return `${fallbackOrigin}/`;
+  try {
+    const parsed = new URL(rawRef.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return `${fallbackOrigin}/`;
+    }
+    const host = normalizeHostname(parsed.hostname);
+    if (isPrivateOrReservedHost(host)) {
+      return `${fallbackOrigin}/`;
+    }
+    return parsed.toString();
+  } catch {
+    return `${fallbackOrigin}/`;
+  }
+}
+
+function buildUpstreamHeaders(targetUrl, referer, extraContentType = "", rangeHeader = "", clientUa = "", clientLang = "") {
+  const u = new URL(targetUrl);
+  const effectiveRef = sanitizeReferer(referer, u.origin);
+  let effectiveOrigin = u.origin;
+  try {
+    effectiveOrigin = new URL(effectiveRef).origin;
+  } catch {
+    effectiveOrigin = u.origin;
+  }
+  const userAgent = TV_UA_RE.test(String(clientUa || "")) ? TV_BROWSER_UA : BROWSER_UA;
+  const safeLang =
+    typeof clientLang === "string" && /^[a-zA-Z0-9,;=.\s-]{2,64}$/.test(clientLang.trim())
+      ? clientLang.trim()
+      : "es-ES,es;q=0.9,en;q=0.8,ar;q=0.7";
+  const headers = {
+    "User-Agent": userAgent,
+    Accept:
+      "text/html,application/xhtml+xml,application/xml;q=0.9,application/vnd.apple.mpegurl,application/x-mpegURL,*/*;q=0.8",
+    "Accept-Language": safeLang,
+    Referer: effectiveRef,
+    Origin: effectiveOrigin,
+  };
+  if (extraContentType) {
+    headers["Content-Type"] = extraContentType;
+  }
+  if (rangeHeader) {
+    headers.Range = rangeHeader;
+  }
+  return headers;
+}
+
+async function fetchWithSafeRedirects(initialUrl, workerOrigin, referer, options = {}) {
+  let currentCheck = validateProxyTarget(initialUrl, workerOrigin);
+  if (!currentCheck.ok) {
+    return { ok: false, check: currentCheck };
+  }
+
+  let currentUrl = currentCheck.url;
+  let method = String(options.method || "GET").toUpperCase();
+  if (!["GET", "HEAD", "POST"].includes(method)) {
+    method = "GET";
+  }
+  let body = method === "POST" ? options.body : null;
+  let contentType = method === "POST" ? options.contentType || "" : "";
+  const rangeHeader = options.range || "";
+  const clientUa = options.clientUa || "";
+  const clientLang = options.clientLang || "";
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PROXY_FETCH_TIMEOUT_MS);
+    let response;
+    try {
+      response = await fetch(currentUrl, {
+        method,
+        headers: buildUpstreamHeaders(currentUrl, referer, contentType, rangeHeader, clientUa, clientLang),
+        body,
+        redirect: "manual",
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const isRedirect =
+      response.status === 301 ||
+      response.status === 302 ||
+      response.status === 303 ||
+      response.status === 307 ||
+      response.status === 308;
+
+    if (!isRedirect) {
+      return {
+        ok: true,
+        response,
+        effectiveUrl: currentUrl,
+        redirects: hop,
+      };
+    }
+
+    const location = response.headers.get("Location") || "";
+    if (response.body && typeof response.body.cancel === "function") {
+      await response.body.cancel().catch(() => {});
+    }
+
+    if (!location) {
+      return {
+        ok: false,
+        check: {
+          ok: false,
+          status: 502,
+          error: "Redirección sin cabecera Location",
+          rejectedHost: "",
+        },
+      };
+    }
+
+    if (hop === MAX_REDIRECT_HOPS) {
+      return {
+        ok: false,
+        check: {
+          ok: false,
+          status: 502,
+          error: "Demasiadas redirecciones",
+          rejectedHost: "",
+        },
+      };
+    }
+
+    let nextUrl;
+    try {
+      nextUrl = new URL(location, currentUrl).toString();
+    } catch {
+      return {
+        ok: false,
+        check: {
+          ok: false,
+          status: 400,
+          error: "Cabecera Location inválida en redirección",
+          rejectedHost: "",
+        },
+      };
+    }
+
+    currentCheck = validateProxyTarget(nextUrl, workerOrigin);
+    if (!currentCheck.ok) {
+      return {
+        ok: false,
+        check: {
+          ...currentCheck,
+          error: `Redirección bloqueada: ${currentCheck.error}`,
+          hop: hop + 1,
+        },
+      };
+    }
+
+    currentUrl = currentCheck.url;
+    if (response.status === 301 || response.status === 302 || response.status === 303) {
+      method = "GET";
+      body = null;
+      contentType = "";
+    }
+  }
+
+  return {
+    ok: false,
+    check: { ok: false, status: 502, error: "Límite de redirecciones alcanzado", rejectedHost: "" },
+  };
+}
+
+// -----------------------------------------------------------------------------
+// 5. Utilidades de URL, tracking y clasificación HLS A/B/C
+// -----------------------------------------------------------------------------
+
+function stripTrackingParams(urlObj) {
+  let changed = false;
+  for (const key of Array.from(urlObj.searchParams.keys())) {
+    const lower = key.toLowerCase();
+    if (lower.startsWith("utm_") || TRACKING_PARAMS.has(lower)) {
+      urlObj.searchParams.delete(key);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function classifyHlsStream(manifestText, manifestUrl) {
+  if (DRM_KEYFORMAT_RE.test(manifestText)) {
+    return "C-drm";
+  }
+  if (/^#EXT-X-KEY:[^\r\n]*METHOD=SAMPLE-AES/im.test(manifestText) && /KEYFORMAT=/i.test(manifestText)) {
+    return "C-drm";
+  }
+  if (TOKEN_QUERY_PARAMS_RE.test(manifestUrl)) {
+    return "B-token";
+  }
+  // Revisar solo una muestra breve de líneas no vacías para no disparar el presupuesto de CPU
+  const lines = manifestText.split(/\r?\n/);
+  let inspected = 0;
+  for (let i = 0; i < lines.length && inspected < 25; i += 1) {
+    const line = lines[i].trim();
+    if (!line || line.startsWith("#")) continue;
+    inspected += 1;
+    if (TOKEN_QUERY_PARAMS_RE.test(line)) {
+      return "B-token";
+    }
+  }
+  return "A-direct";
+}
+
+function rewriteM3u8Manifest(
+  manifestText,
+  baseUrl,
+  referer,
+  requestOrigin,
+  { proxySegments = false } = {}
+) {
+  const base = new URL(baseUrl);
+  const refValue = sanitizeReferer(referer || baseUrl, base.origin);
+  const refParam = `&ref=${encodeURIComponent(refValue)}`;
+  const fullParam = proxySegments ? "&full=1" : "";
+
+  const resolveSafe = (rawUri) => {
+    const trimmed = String(rawUri || "").trim();
+    if (!trimmed) return "";
+    try {
+      const u = new URL(trimmed, base);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+      stripTrackingParams(u);
+      return u.toString();
+    } catch {
+      return "";
+    }
+  };
+
+  const formatTargetUri = (resolved, kind) => {
+    if (!resolved) return "";
+    if (kind === "playlist") {
+      return `${requestOrigin}/api/hls?url=${encodeURIComponent(resolved)}${refParam}${fullParam}`;
+    }
+    if (kind === "control") {
+      return `${requestOrigin}/api/proxy?url=${encodeURIComponent(resolved)}${refParam}`;
+    }
+    // Modo económico por defecto: segmentos directos sin pasar por el Worker
+    if (!proxySegments) {
+      return resolved;
+    }
+    return `${requestOrigin}/api/proxy?url=${encodeURIComponent(resolved)}${refParam}`;
+  };
+
+  return manifestText
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith("#")) {
+        const isKeyOrMap =
+          /^#EXT-X-KEY:/i.test(trimmed) || /^#EXT-X-MAP:/i.test(trimmed);
+        const isMediaOrIframePlaylist =
+          /^#EXT-X-MEDIA:/i.test(trimmed) || /^#EXT-X-I-FRAME-STREAM-INF:/i.test(trimmed);
+
+        return line.replace(/URI="([^"]+)"/gi, (fullMatch, uri) => {
+          const resolved = resolveSafe(uri);
+          if (!resolved) return fullMatch;
+          if (isMediaOrIframePlaylist || PLAYLIST_EXT_RE.test(resolved)) {
+            return `URI="${formatTargetUri(resolved, "playlist")}"`;
+          }
+          if (isKeyOrMap) {
+            return `URI="${formatTargetUri(resolved, "control")}"`;
+          }
+          return `URI="${formatTargetUri(resolved, "segment")}"`;
+        });
+      }
+
+      const resolved = resolveSafe(trimmed);
+      if (!resolved) return line;
+      const isPlaylist = PLAYLIST_EXT_RE.test(resolved);
+      return formatTargetUri(resolved, isPlaylist ? "playlist" : "segment");
+    })
+    .join("\n");
+}
+
+// -----------------------------------------------------------------------------
+// 6. Sanitizador HTMLRewriter en streaming (una pasada) + shim anti-popups
+// -----------------------------------------------------------------------------
+
+function buildRuntimeProxyShim(effectiveUrl, proxyOrigin, referer, proxySegments = false) {
+  const safeUrl = JSON.stringify(effectiveUrl);
+  const safeProxyOrigin = JSON.stringify(proxyOrigin || "");
+  const safeRef = JSON.stringify(referer || effectiveUrl);
+  const safeProxySegments = proxySegments ? "true" : "false";
+
+  return `<script data-bymontana-proxy="1">(function(){
+var UPSTREAM_URL=${safeUrl};
+var UPSTREAM_ORIGIN=(function(){try{return new URL(UPSTREAM_URL).origin}catch(e){return""}})();
+var PROXY_ORIGIN=${safeProxyOrigin}||(typeof window!=="undefined"?window.location.origin:"");
+var UPSTREAM_REF=${safeRef};
+var PROXY_SEGMENTS=${safeProxySegments};
+var SEGMENT_RE=/\\.(?:ts|m4s|aac|mp4|cmfv|cmfa)(?:$|\\?|#)/i;
+var PLAYLIST_RE=/\\.m3u8(?:$|\\?|#)/i;
+var BYPASS_RE=/(?:challenges\\.cloudflare\\.com|fonts\\.googleapis\\.com|fonts\\.gstatic\\.com|cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com)/i;
+var AD_URL_RE=/(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com)/i;
+var POP_FN_RE=/(?:window\\.open|_blank|popunder|runPop|aclib|popads|exoclick|top\\.location|parent\\.location)/i;
+
+// 1) window.open no-op que devuelve null
+try{
+  var noopOpen=function(){return null;};
+  Object.defineProperty(window,"open",{value:noopOpen,writable:false,configurable:true});
+}catch(e){try{window.open=function(){return null;};}catch(e2){}}
+
+// 2) Envoltura selectiva de EventTarget.prototype.addEventListener solo para click en document/window
+var origAdd=EventTarget.prototype.addEventListener;
+var origRemove=EventTarget.prototype.removeEventListener;
+var wrappedMap=typeof WeakMap!=="undefined"?new WeakMap():null;
+var guardActive=true;
+
+function shouldBlockListener(target,type,listener){
+  if(!guardActive)return false;
+  if(target!==document&&target!==window)return false;
+  if(typeof type!=="string"||type.toLowerCase()!=="click")return false;
+  if(!listener)return false;
+  try{
+    var src=typeof listener==="function"?Function.prototype.toString.call(listener):"";
+    if(src&&src.length<4096&&POP_FN_RE.test(src))return true;
+  }catch(e){}
+  return false;
+}
+
+EventTarget.prototype.addEventListener=function(type,listener,options){
+  if(shouldBlockListener(this,type,listener)){
+    return undefined;
+  }
+  if(guardActive&&(this===document||this===window)&&typeof type==="string"&&type.toLowerCase()==="click"&&typeof listener==="function"&&wrappedMap){
+    var wrapped=wrappedMap.get(listener);
+    if(!wrapped){
+      wrapped=function(ev){
+        if(ev&&ev.target&&ev.target.tagName==="A"){
+          var href=ev.target.getAttribute("href")||"";
+          if(AD_URL_RE.test(href)){
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            return;
+          }
+        }
+        return listener.call(this,ev);
+      };
+      wrappedMap.set(listener,wrapped);
+    }
+    return origAdd.call(this,type,wrapped,options);
+  }
+  return origAdd.call(this,type,listener,options);
+};
+
+EventTarget.prototype.removeEventListener=function(type,listener,options){
+  if(wrappedMap&&typeof listener==="function"){
+    var wrapped=wrappedMap.get(listener);
+    if(wrapped)return origRemove.call(this,type,wrapped,options);
+  }
+  return origRemove.call(this,type,listener,options);
+};
+
+// Referencia para desactivar/desenganchar el wrapper si hiciera falta depurar
+window.__bmDetachGuard=function(){
+  guardActive=false;
+  EventTarget.prototype.addEventListener=origAdd;
+  EventTarget.prototype.removeEventListener=origRemove;
+};
+
+// 3) Reescritura de URLs excluyendo segmentos HLS en modo económico
+function toUpstreamAbs(raw){
+  if(!raw||typeof raw!=="string")return null;
+  var s=raw.trim();
+  if(!s||/^(?:data:|blob:|javascript:|mailto:|about:|#)/i.test(s))return null;
+  if(s.indexOf("/api/proxy")!==-1||s.indexOf("/api/hls")!==-1)return null;
+  try{
+    if(PROXY_ORIGIN&&s.indexOf(PROXY_ORIGIN)===0){
+      var relPath=s.slice(PROXY_ORIGIN.length)||"/";
+      return new URL(relPath,UPSTREAM_ORIGIN||UPSTREAM_URL).toString();
+    }
+    return new URL(s,UPSTREAM_URL).toString();
+  }catch(e){return null;}
+}
+
+function wrapProxy(raw,isIframe){
+  var abs=toUpstreamAbs(raw);
+  if(!abs)return raw;
+  try{
+    var u=new URL(abs);
+    if(BYPASS_RE.test(u.hostname))return abs;
+    if(AD_URL_RE.test(abs))return "about:blank";
+  }catch(e){}
+  var isPlaylist=PLAYLIST_RE.test(abs);
+  // Excluir segmentos (.ts, .m4s, .aac, .mp4, .cmfv, .cmfa) en modo económico
+  if(!isPlaylist&&!PROXY_SEGMENTS&&SEGMENT_RE.test(abs)){
+    return abs;
+  }
+  var endpoint=isPlaylist?"/api/hls":"/api/proxy";
+  var out=PROXY_ORIGIN+endpoint+"?url="+encodeURIComponent(abs)+"&ref="+encodeURIComponent(UPSTREAM_URL||UPSTREAM_REF);
+  if(isPlaylist&&PROXY_SEGMENTS)out+="&full=1";
+  if(isIframe&&!isPlaylist)out+="&embed=1";
+  return out;
+}
+
+if(window.fetch){
+  var origFetch=window.fetch.bind(window);
+  window.fetch=function(input,init){
+    try{
+      if(typeof input==="string"){
+        var p=wrapProxy(input,false);
+        if(p==="about:blank")return Promise.resolve(new Response("",{status:204}));
+        return origFetch(p,init);
+      }
+      if(input&&typeof input.url==="string"){
+        var proxied=wrapProxy(input.url,false);
+        if(proxied==="about:blank")return Promise.resolve(new Response("",{status:204}));
+        if(proxied!==input.url){
+          var req=new Request(proxied,input);
+          return origFetch(req,init);
+        }
+      }
+    }catch(e){}
+    return origFetch(input,init);
+  };
+}
+
+if(window.XMLHttpRequest){
+  var origOpen=XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open=function(method,url){
+    try{
+      if(typeof url==="string"){
+        var p=wrapProxy(url,false);
+        arguments[1]=p==="about:blank"?"data:text/plain,":p;
+      }
+    }catch(e){}
+    return origOpen.apply(this,arguments);
+  };
+}
+
+var origSetAttr=Element.prototype.setAttribute;
+Element.prototype.setAttribute=function(name,value){
+  try{
+    var n=String(name).toLowerCase();
+    var tag=this.tagName;
+    if(n==="target"&&(tag==="A"||tag==="FORM"))return;
+    if(n==="src"&&typeof value==="string"&&(tag==="SCRIPT"||tag==="IFRAME"||tag==="SOURCE"||tag==="VIDEO"||tag==="IMG")){
+      value=wrapProxy(value,tag==="IFRAME");
+    }else if(n==="href"&&typeof value==="string"&&tag==="LINK"){
+      value=wrapProxy(value,false);
+    }
+  }catch(e){}
+  return origSetAttr.call(this,name,value);
+};
+
+function hookSrcProp(Ctor,isIframe){
+  try{
+    var desc=Object.getOwnPropertyDescriptor(Ctor.prototype,"src");
+    if(desc&&desc.set&&desc.configurable){
+      Object.defineProperty(Ctor.prototype,"src",{
+        configurable:true,
+        enumerable:true,
+        get:desc.get,
+        set:function(v){
+          return desc.set.call(this,typeof v==="string"?wrapProxy(v,isIframe):v);
+        }
+      });
+    }
+  }catch(e){}
+}
+if(typeof HTMLScriptElement!=="undefined")hookSrcProp(HTMLScriptElement,false);
+if(typeof HTMLIFrameElement!=="undefined")hookSrcProp(HTMLIFrameElement,true);
+if(typeof HTMLSourceElement!=="undefined")hookSrcProp(HTMLSourceElement,false);
+if(typeof HTMLVideoElement!=="undefined")hookSrcProp(HTMLVideoElement,false);
+})();</script>`;
+}
+
+function hasExactAdClass(classAttr) {
+  if (!classAttr) return false;
+  const tokens = String(classAttr).split(/\s+/);
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i] && AD_CLASS_TOKENS.has(tokens[i].toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasDataAdAttribute(el) {
+  for (const [attrName] of el.attributes) {
+    const lower = attrName.toLowerCase();
+    if (lower === "data-ad" || lower.startsWith("data-ad-") || lower === "data-adzone") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function rewriteHtmlAttrUrl(rawVal, effectiveUrl, proxyOrigin, referer, { isIframe = false, proxySegments = false } = {}) {
+  const val = String(rawVal || "").trim();
+  if (
+    !val ||
+    /^(?:data:|blob:|javascript:|mailto:|about:|#)/i.test(val) ||
+    val.includes("/api/proxy") ||
+    val.includes("/api/hls")
+  ) {
+    return val;
+  }
+  try {
+    const u = new URL(val, effectiveUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return val;
+    stripTrackingParams(u);
+    const abs = u.toString();
+    const host = normalizeHostname(u.hostname);
+
+    if (BYPASS_CDN_HOSTS.has(host)) return abs;
+    if (AD_SCRIPT_URL_RE.test(abs)) return "";
+
+    const isPlaylist = PLAYLIST_EXT_RE.test(abs);
+    if (!isPlaylist && !proxySegments && SEGMENT_EXT_RE.test(abs)) {
+      return abs;
+    }
+
+    const endpoint = isPlaylist ? "/api/hls" : "/api/proxy";
+    const refParam = encodeURIComponent(effectiveUrl || referer || u.origin);
+    let out = `${proxyOrigin}${endpoint}?url=${encodeURIComponent(abs)}&ref=${refParam}`;
+    if (isPlaylist && proxySegments) out += "&full=1";
+    if (isIframe && !isPlaylist) out += "&embed=1";
+    return out;
+  } catch {
+    return val;
+  }
+}
+
+function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, referer, options = {}) {
+  const proxySegments = Boolean(options.proxySegments);
+  const baseHref = (() => {
+    try {
+      const u = new URL(effectiveUrl);
+      return `${u.origin}${u.pathname.replace(/[^/]*$/, "")}`;
+    } catch {
+      return "";
+    }
+  })();
+
+  const shimTag = buildRuntimeProxyShim(effectiveUrl, proxyOrigin, referer, proxySegments);
+  let shimInjected = false;
+  let hasBase = false;
+  let inScript = false;
+  let scriptRemoved = false;
+  let scriptTail = "";
+
+  const rewriter = new HTMLRewriter()
+    // 1) Inyección prioritaria como primer <script> dentro de <head>
+    .on("head", {
+      element(el) {
+        if (!shimInjected) {
+          shimInjected = true;
+          el.prepend(shimTag, { html: true });
+        }
+      },
+    })
+    .on("base", {
+      element() {
+        hasBase = true;
+      },
+    })
+    // 2) Fallback si el documento carece de <head> (antes del primer elemento real)
+    .on("*", {
+      element(el) {
+        const tag = el.tagName.toLowerCase();
+
+        if (!shimInjected && tag !== "html" && tag !== "head") {
+          shimInjected = true;
+          el.before(shimTag, { html: true });
+        }
+
+        // Eliminar <ins> publicitarios
+        if (tag === "ins") {
+          el.remove();
+          return;
+        }
+
+        // Eliminar elementos con atributos data-ad-*
+        if (hasDataAdAttribute(el)) {
+          el.remove();
+          return;
+        }
+
+        // Eliminar clases exactas de publicidad/popunder (Set, no substring)
+        const cls = el.getAttribute("class");
+        if (cls && hasExactAdClass(cls)) {
+          el.remove();
+          return;
+        }
+
+        // Eliminar capas invisibles con opacity: 0 (clickjacking) sin romper html/body/video
+        if (SAFE_CLICKJACK_TAGS.has(tag)) {
+          const styleAttr = el.getAttribute("style");
+          if (styleAttr && INLINE_OPACITY_ZERO_RE.test(styleAttr)) {
+            el.remove();
+            return;
+          }
+        }
+
+        // Eliminar handlers inline agresivos en <html> y <body>
+        if (tag === "html" || tag === "body") {
+          for (let i = 0; i < ROOT_INLINE_EVENTS.length; i += 1) {
+            el.removeAttribute(ROOT_INLINE_EVENTS[i]);
+          }
+        }
+
+        // Eliminar target="_blank" y similares en <a> y <form>
+        if (tag === "a" || tag === "form") {
+          const targetAttr = (el.getAttribute("target") || "").toLowerCase();
+          if (targetAttr === "_blank" || targetAttr === "_new" || targetAttr === "_top" || targetAttr === "_parent") {
+            el.removeAttribute("target");
+          }
+        }
+      },
+    })
+    // 3) <meta>: eliminar refresh, X-Frame-Options y CSP/Report-Only
+    .on("meta", {
+      element(el) {
+        const equiv = (el.getAttribute("http-equiv") || "").toLowerCase();
+        if (
+          equiv === "refresh" ||
+          equiv === "x-frame-options" ||
+          equiv === "content-security-policy" ||
+          equiv === "content-security-policy-report-only"
+        ) {
+          el.remove();
+        }
+      },
+    })
+    // 4) <script>: filtrar dominios/tokens de anuncios y reescribir src
+    .on("script", {
+      element(el) {
+        inScript = true;
+        scriptRemoved = false;
+        scriptTail = "";
+        const src = el.getAttribute("src");
+        if (src) {
+          if (AD_SCRIPT_URL_RE.test(src)) {
+            scriptRemoved = true;
+            el.remove();
+            return;
+          }
+          const rewritten = rewriteHtmlAttrUrl(src, effectiveUrl, proxyOrigin, referer, {
+            proxySegments,
+          });
+          if (!rewritten) {
+            scriptRemoved = true;
+            el.remove();
+            return;
+          }
+          el.setAttribute("src", rewritten);
+        }
+      },
+      text(chunk) {
+        if (!inScript || scriptRemoved) return;
+        const combined = scriptTail + chunk.text;
+        if (AD_INLINE_TOKEN_RE.test(combined)) {
+          chunk.replace("");
+          scriptRemoved = true;
+          return;
+        }
+        // Solo conservar una cola breve (128 bytes) para detectar tokens partidos entre chunks
+        scriptTail = combined.length > 128 ? combined.slice(-128) : combined;
+        if (chunk.lastInTextNode) {
+          inScript = false;
+          scriptTail = "";
+        }
+      },
+    })
+    // 5) <a>: limpiar parámetros de rastreo
+    .on("a[href]", {
+      element(el) {
+        const href = el.getAttribute("href");
+        if (!href) return;
+        try {
+          const u = new URL(href, effectiveUrl);
+          if (u.protocol === "javascript:") {
+            el.removeAttribute("href");
+            return;
+          }
+          if (stripTrackingParams(u)) {
+            el.setAttribute("href", u.toString());
+          }
+        } catch {
+          // conservar href relativo no estándar
+        }
+      },
+    })
+    // 6) <link>: reescribir href (hojas de estilo, preload, etc.)
+    .on("link[href]", {
+      element(el) {
+        const href = el.getAttribute("href");
+        if (!href) return;
+        const rel = (el.getAttribute("rel") || "").toLowerCase();
+        if (rel.includes("preconnect") || rel.includes("dns-prefetch")) return;
+        const rewritten = rewriteHtmlAttrUrl(href, effectiveUrl, proxyOrigin, referer, {
+          proxySegments,
+        });
+        if (rewritten) el.setAttribute("href", rewritten);
+      },
+    })
+    // 7) <iframe>: reescribir src/data-src con &embed=1
+    .on("iframe", {
+      element(el) {
+        for (const attr of ["src", "data-src"]) {
+          const val = el.getAttribute(attr);
+          if (!val) continue;
+          if (AD_SCRIPT_URL_RE.test(val)) {
+            el.remove();
+            return;
+          }
+          const rewritten = rewriteHtmlAttrUrl(val, effectiveUrl, proxyOrigin, referer, {
+            isIframe: true,
+            proxySegments,
+          });
+          if (rewritten) el.setAttribute(attr, rewritten);
+        }
+      },
+    })
+    // 8) <source>, <video>, <img>: reescribir src/data-src/poster respetando modo económico
+    .on("source, video, img", {
+      element(el) {
+        for (const attr of ["src", "data-src", "poster"]) {
+          const val = el.getAttribute(attr);
+          if (!val) continue;
+          const rewritten = rewriteHtmlAttrUrl(val, effectiveUrl, proxyOrigin, referer, {
+            proxySegments,
+          });
+          if (rewritten) el.setAttribute(attr, rewritten);
+        }
+      },
+    });
+
+  // Inyectar <base href="..."> al final de <head> si no existía ya (para rutas relativas CSS/JS)
+  rewriter.on("head", {
+    element(el) {
+      if (!hasBase && baseHref) {
+        el.append(`<base href="${baseHref}">`, { html: true });
+      }
+    },
+  });
+
+  // Construir cabeceras de respuesta limpiando X-Frame-Options y CSP/Report-Only restrictivas
+  const outHeaders = new Headers();
+  const contentType = upstream.headers.get("content-type") || "text/html; charset=utf-8";
+  outHeaders.set("Content-Type", contentType);
+  outHeaders.set("Cache-Control", "no-store");
+  outHeaders.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  // Permitir iframe de nuestra app y ejecución del shim inline inyectado
+  outHeaders.set("Content-Security-Policy", "frame-ancestors *");
+  outHeaders.set("X-BM-Sanitizer", "htmlrewriter-v1");
+  outHeaders.set("X-BM-HLS-Mode", proxySegments ? "full" : "economic");
+
+  for (const [k, v] of Object.entries(options.corsHeaders || {})) {
+    outHeaders.set(k, v);
+  }
+
+  return rewriter.transform(
+    new Response(upstream.body, {
+      status: upstream.status,
+      headers: outHeaders,
+    })
+  );
+}
+
+// -----------------------------------------------------------------------------
+// 7. Lógica de /api/ranking (caché de 90 s dependiente de isWorkersDev)
+// -----------------------------------------------------------------------------
+
+async function handleRanking(request, env, ctx, corsHeaders, isWorkersDev) {
+  const cacheKeyUrl = new URL("/__internal/ranking-cache", new URL(request.url).origin).toString();
+  const cacheKey = `${RANKING_KV_KEY}`;
+
+  if (isWorkersDev) {
+    const cached = getMemoryCache(cacheKey);
+    if (cached) {
+      return new Response(cached.body, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": cached.contentType,
+          "Cache-Control": `public, max-age=${RANKING_CACHE_TTL_SECONDS}`,
+          "X-Cache": "HIT-MEMORY",
+        },
+      });
+    }
+  } else {
+    const edgeCache = caches.default;
+    const edgeHit = await edgeCache.match(new Request(cacheKeyUrl));
+    if (edgeHit) {
+      const text = await edgeHit.text();
+      return new Response(text, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": `public, max-age=${RANKING_CACHE_TTL_SECONDS}`,
+          "X-Cache": "HIT-EDGE",
+        },
+      });
+    }
+  }
+
+  let data = {
+    version: 1,
+    updatedAt: null,
+    targets: {},
+  };
+
+  if (env && env.RANKING_KV && typeof env.RANKING_KV.get === "function") {
+    const stored = await env.RANKING_KV.get(RANKING_KV_KEY, { type: "json" });
+    if (stored && typeof stored === "object") {
+      data = stored;
+    }
+  }
+
+  const body = JSON.stringify({
+    ...data,
+    kvBound: Boolean(env && env.RANKING_KV),
+    cacheMode: isWorkersDev ? "memory-fallback" : "edge-cache",
+    ttlSeconds: RANKING_CACHE_TTL_SECONDS,
+  });
+
+  if (isWorkersDev) {
+    setMemoryCache(cacheKey, body, "application/json; charset=utf-8", RANKING_CACHE_TTL_MS);
+  } else {
+    const cacheResponse = new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": `public, max-age=${RANKING_CACHE_TTL_SECONDS}`,
+      },
+    });
+    ctx.waitUntil(caches.default.put(new Request(cacheKeyUrl), cacheResponse));
+  }
+
+  return new Response(body, {
+    status: 200,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": `public, max-age=${RANKING_CACHE_TTL_SECONDS}`,
+      "X-Cache": "MISS",
+    },
+  });
+}
+
+// -----------------------------------------------------------------------------
+// 8. Health-check por Cron Trigger (scheduled) — una sola clave JSON en KV
+// -----------------------------------------------------------------------------
+
+function isValidHealthUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /^TODO\b/i.test(trimmed) || trimmed.includes("TODO:")) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isAntibotChallenge(res) {
+  if (!res) return false;
+  const status = res.status;
+  const cfMitigated = (res.headers.get("cf-mitigated") || "").toLowerCase();
+  const server = (res.headers.get("server") || "").toLowerCase();
+  if (cfMitigated.includes("challenge")) return true;
+  if (status === 403 || status === 429) return true;
+  if (status === 503 && server.includes("cloudflare")) return true;
+  return false;
+}
+
+function computeScore({ okCount, blockedCount, failCount, avgTtfbMs }) {
+  const realTotal = okCount + failCount;
+  const totalAll = okCount + failCount + blockedCount;
+  if (totalAll === 0) return 0;
+
+  if (okCount === 0) {
+    if (failCount === 0 && blockedCount > 0) return 25;
+    if (blockedCount > 0) return Math.round((blockedCount / totalAll) * 15);
+    return 0;
+  }
+
+  const reliability = okCount / realTotal;
+  const blockedRatio = blockedCount / totalAll;
+
+  let latencyScore = 0;
+  if (typeof avgTtfbMs === "number" && avgTtfbMs > 0) {
+    latencyScore = Math.max(0, Math.min(30, 30 * (1 - (avgTtfbMs - 200) / 2800)));
+  }
+
+  const rawScore = reliability * 70 + latencyScore - blockedRatio * 15;
+  return Math.max(0, Math.min(100, Math.round(rawScore)));
+}
+
+async function probeTarget(target, budget) {
+  const nowIso = new Date().toISOString();
+  const startedAt = Date.now();
+  const headers = {
+    "User-Agent": BROWSER_UA,
+    Accept: "application/json,text/html,*/*;q=0.5",
+    "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+  };
+
+  const doFetch = async (method) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), HEALTH_FETCH_TIMEOUT_MS);
+    try {
+      budget.used += 1;
+      return await fetch(target.healthUrl, {
+        method,
+        headers,
+        redirect: "manual",
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    let res = await doFetch("HEAD");
+
+    if ((res.status === 405 || res.status === 501) && budget.used < MAX_HEALTH_SUBREQUESTS) {
+      if (res.body && typeof res.body.cancel === "function") {
+        await res.body.cancel().catch(() => {});
+      }
+      res = await doFetch("GET");
+    }
+
+    const ttfbMs = Math.max(1, Date.now() - startedAt);
+    const httpStatus = res.status;
+
+    if (res.body && typeof res.body.cancel === "function") {
+      await res.body.cancel().catch(() => {});
+    }
+
+    if (isAntibotChallenge(res)) {
+      return {
+        id: target.id,
+        outcome: "blocked",
+        httpStatus,
+        ttfbMs,
+        checkedAt: nowIso,
+      };
+    }
+
+    if (httpStatus >= 200 && httpStatus < 400) {
+      return {
+        id: target.id,
+        outcome: "ok",
+        httpStatus,
+        ttfbMs,
+        checkedAt: nowIso,
+      };
+    }
+
+    return {
+      id: target.id,
+      outcome: "error",
+      httpStatus,
+      ttfbMs,
+      checkedAt: nowIso,
+    };
+  } catch (err) {
+    const ttfbMs = Math.max(1, Date.now() - startedAt);
+    const isTimeout = err && err.name === "AbortError";
+    return {
+      id: target.id,
+      outcome: isTimeout ? "timeout" : "error",
+      httpStatus: 0,
+      ttfbMs,
+      checkedAt: nowIso,
+    };
+  }
+}
+
+async function runHealthCheck(env) {
+  if (!env || !env.RANKING_KV || typeof env.RANKING_KV.get !== "function") {
+    return;
+  }
+
+  const prev = (await env.RANKING_KV.get(RANKING_KV_KEY, { type: "json" })) || {
+    version: 1,
+    targets: {},
+  };
+  const nextTargets = { ...(prev.targets || {}) };
+  const budget = { used: 0 };
+
+  const activeTargets = HEALTH_TARGETS.filter((t) => isValidHealthUrl(t.healthUrl)).slice(
+    0,
+    MAX_HEALTH_TARGETS
+  );
+  const skippedTargets = HEALTH_TARGETS.filter((t) => !isValidHealthUrl(t.healthUrl));
+
+  for (const skipped of skippedTargets) {
+    const existing = nextTargets[skipped.id] || {};
+    nextTargets[skipped.id] = {
+      ...existing,
+      id: skipped.id,
+      status: "skipped",
+      note: String(skipped.healthUrl || "TODO"),
+      score: typeof existing.score === "number" ? existing.score : 0,
+    };
+  }
+
+  const BATCH_SIZE = 7;
+  for (let i = 0; i < activeTargets.length; i += BATCH_SIZE) {
+    if (budget.used >= MAX_HEALTH_SUBREQUESTS) break;
+    const batch = activeTargets.slice(i, i + BATCH_SIZE);
+    const results = await Promise.allSettled(
+      batch.map((target) => probeTarget(target, budget))
+    );
+
+    for (const r of results) {
+      if (r.status !== "fulfilled" || !r.value) continue;
+      const sample = r.value;
+      const existing = nextTargets[sample.id] || {
+        id: sample.id,
+        okCount: 0,
+        blockedCount: 0,
+        failCount: 0,
+        avgTtfbMs: 0,
+        samples: [],
+      };
+
+      const samples = Array.isArray(existing.samples)
+        ? existing.samples.slice(-(MAX_ROLLING_SAMPLES - 1))
+        : [];
+      samples.push({
+        o: sample.outcome,
+        t: sample.ttfbMs,
+        c: sample.httpStatus,
+      });
+
+      let okCount = 0;
+      let blockedCount = 0;
+      let failCount = 0;
+      let okTtfbSum = 0;
+      for (const s of samples) {
+        if (s.o === "ok") {
+          okCount += 1;
+          okTtfbSum += s.t || 0;
+        } else if (s.o === "blocked") {
+          blockedCount += 1;
+        } else {
+          failCount += 1;
+        }
+      }
+
+      const avgTtfbMs = okCount > 0 ? Math.round(okTtfbSum / okCount) : 0;
+      const realTotal = okCount + failCount;
+      const successRate = realTotal > 0 ? Number((okCount / realTotal).toFixed(3)) : 0;
+
+      nextTargets[sample.id] = {
+        id: sample.id,
+        status: sample.outcome,
+        antibot: sample.outcome === "blocked",
+        httpStatus: sample.httpStatus,
+        lastTtfbMs: sample.ttfbMs,
+        avgTtfbMs,
+        okCount,
+        blockedCount,
+        failCount,
+        successRate,
+        score: computeScore({ okCount, blockedCount, failCount, avgTtfbMs }),
+        lastCheckedAt: sample.checkedAt,
+        samples,
+      };
+    }
+  }
+
+  const record = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    subrequestsUsed: budget.used,
+    activeCount: activeTargets.length,
+    skippedCount: skippedTargets.length,
+    targets: nextTargets,
+  };
+
+  await env.RANKING_KV.put(RANKING_KV_KEY, JSON.stringify(record));
+}
+
+// -----------------------------------------------------------------------------
+// 9. Entrypoints ES Modules (fetch y scheduled)
+// -----------------------------------------------------------------------------
+
+function escapeHtml(raw) {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function resolveAllowedParentOrigin(request, workerOrigin) {
+  const candidates = [];
+  if (request && request.headers) {
+    const reqOrigin = request.headers.get("Origin") || "";
+    if (reqOrigin) candidates.push(reqOrigin);
+    const reqReferer = request.headers.get("Referer") || "";
+    if (reqReferer) {
+      try {
+        candidates.push(new URL(reqReferer).origin);
+      } catch {
+        // ignorar Referer inválido
+      }
+    }
+  }
+  for (const cand of candidates) {
+    if (cand && isAllowedOrigin(cand, workerOrigin)) {
+      return cand;
+    }
+  }
+  return workerOrigin;
+}
+
+function proxyBlockedResponse(check, { embedMode, workerOrigin, request, corsHeaders }) {
+  const payload = {
+    error: check.error || "Host no permitido en ALLOWED_HOSTS",
+    rejectedHost: check.rejectedHost || "",
+    ...(check.hop ? { hop: check.hop } : {}),
+  };
+
+  if (embedMode && check.status === 403) {
+    const safeHost = escapeHtml(payload.rejectedHost || "(desconocido)");
+    const safeError = escapeHtml(payload.error);
+    const msgJson = JSON.stringify({
+      type: "bm:proxy-blocked",
+      rejectedHost: payload.rejectedHost,
+      error: payload.error,
+    });
+    const targetParentOrigin = resolveAllowedParentOrigin(request, workerOrigin);
+    const safeTargetOrigin = JSON.stringify(targetParentOrigin);
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Host bloqueado</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#070a0f;color:#f4f4f5;font-family:system-ui,sans-serif;padding:24px;text-align:center}.box{max-width:460px;border:1px solid rgba(248,113,113,.35);background:rgba(248,113,113,.08);border-radius:12px;padding:20px}code{background:rgba(255,255,255,.1);padding:2px 6px;border-radius:4px;color:#fff}</style></head><body data-rejected-host="${safeHost}"><div class="box"><p style="margin:0 0 8px;font-weight:700;color:#fecaca">${safeError}</p><p style="margin:0;font-size:13px;color:#e4e4e7">Dominio rechazado (403): <code>${safeHost}</code></p></div><script>try{window.parent&&window.parent!==window&&window.parent.postMessage(${msgJson},${safeTargetOrigin});}catch(e){}</script></body></html>`;
+    return new Response(html, {
+      status: 403,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": "frame-ancestors *",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
+  return jsonResponse(payload, check.status || 403, corsHeaders);
+}
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    const workerOrigin = url.origin;
+    // Detección explícita solo dentro de fetch() — nunca en scheduled() ni con global location
+    const isWorkersDev = url.hostname.endsWith(".workers.dev");
+    const origin = request.headers.get("Origin") || "";
+    const corsHeaders = buildCorsHeaders(origin, workerOrigin);
 
     if (!url.pathname.startsWith("/api/")) {
-      return env.ASSETS.fetch(request);
+      if (env && env.ASSETS && typeof env.ASSETS.fetch === "function") {
+        return env.ASSETS.fetch(request);
+      }
+      return jsonResponse({ error: "Ruta no encontrada" }, 404, corsHeaders);
     }
 
+    // Preflight CORS
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      if (origin && !isAllowedOrigin(origin, workerOrigin)) {
+        return jsonResponse(
+          { error: "Origen no permitido en ALLOWED_ORIGINS" },
+          403,
+          { Vary: "Origin" }
+        );
+      }
+      return new Response(null, { status: 204, headers: corsHeaders });
     }
 
-    const targetUrl = url.searchParams.get("url");
+    // Si hay Origin explícito y no está autorizado, rechazar (disuasión, no auth)
+    if (origin && !isAllowedOrigin(origin, workerOrigin)) {
+      return jsonResponse(
+        { error: "Origen no permitido en ALLOWED_ORIGINS" },
+        403,
+        { Vary: "Origin" }
+      );
+    }
+
+    if (url.pathname === "/api/health") {
+      const validTargets = HEALTH_TARGETS.filter((t) => isValidHealthUrl(t.healthUrl)).length;
+      return jsonResponse(
+        {
+          ok: true,
+          phase: "1B",
+          isWorkersDev,
+          cacheMode: isWorkersDev ? "memory-fallback" : "edge-cache",
+          memoryCacheEntries: memoryCache.size,
+          memoryCacheLimit: MAX_MEMORY_CACHE_ENTRIES,
+          kvBound: Boolean(env && env.RANKING_KV),
+          allowedHostsCount: ALLOWED_HOSTS.length,
+          ssrfMode: ALLOWED_HOSTS.length > 0 ? "fail-closed-allowlist" : "deny-all",
+          hlsDefaultMode: "economic",
+          htmlSanitizer: "HTMLRewriter-streaming",
+          healthTargetsTotal: HEALTH_TARGETS.length,
+          healthTargetsActive: validTargets,
+          healthTargetsSkippedTodo: HEALTH_TARGETS.length - validTargets,
+        },
+        200,
+        corsHeaders
+      );
+    }
+
+    if (url.pathname === "/api/ranking") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return jsonResponse({ error: "Método no permitido" }, 405, corsHeaders);
+      }
+      return handleRanking(request, env, ctx, corsHeaders, isWorkersDev);
+    }
+
+    if (url.pathname !== "/api/proxy" && url.pathname !== "/api/hls") {
+      return jsonResponse({ error: "Ruta API no encontrada" }, 404, corsHeaders);
+    }
+
+    const targetUrl = url.searchParams.get("url") || "";
     const referer = url.searchParams.get("ref") || "";
     const embedMode = url.searchParams.get("embed") === "1";
+    const proxySegments = url.searchParams.get("full") === "1";
 
     if (!targetUrl) {
-      return new Response(JSON.stringify({ error: "Falta parámetro ?url=" }), {
-        status: 400,
-        headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" },
+      return jsonResponse({ error: "Falta parámetro ?url=" }, 400, corsHeaders);
+    }
+
+    const initialCheck = validateProxyTarget(targetUrl, workerOrigin);
+    if (!initialCheck.ok) {
+      return proxyBlockedResponse(initialCheck, {
+        embedMode: url.pathname === "/api/proxy" && embedMode,
+        workerOrigin,
+        request,
+        corsHeaders,
       });
     }
 
     try {
-      const parsedTarget = new URL(targetUrl);
-      if (parsedTarget.origin === url.origin) {
-        return new Response(JSON.stringify({ error: "No se permite auto-proxy" }), {
-          status: 400,
-          headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" },
-        });
-      }
-
-      if (url.pathname === "/api/proxy") {
-        const isPost = request.method === "POST";
-        const body = isPost ? await request.arrayBuffer() : null;
-        const reqContentType = request.headers.get("content-type") || "";
-        const upstream = await proxyFetch(targetUrl, referer, {
-          method: request.method,
-          body,
-          contentType: reqContentType,
-        });
-        const contentType = upstream.headers.get("content-type") || "application/octet-stream";
-        const effectiveUrl = upstream.url || targetUrl;
-
-        if (/mpegurl/i.test(contentType) || /\.m3u8(\?|$)/i.test(effectiveUrl)) {
-          const manifest = await upstream.text();
-          if (manifest.includes("#EXTM3U")) {
-            const rewritten = rewriteM3u8Manifest(manifest, effectiveUrl, referer, url.origin);
-            return new Response(rewritten, {
-              status: upstream.status,
-              headers: {
-                ...CORS_HEADERS,
-                "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
-                "Cache-Control": "no-store",
-              },
-            });
-          }
-          return new Response(manifest, {
-            status: upstream.status,
-            headers: {
-              ...EMBED_FRAME_HEADERS,
-              "Content-Type": contentType,
-            },
-          });
-        }
-
-        if (embedMode && /text\/html/i.test(contentType)) {
-          const html = await upstream.text();
-          const rewrittenHtml = rewriteEmbedHtml(html, effectiveUrl, url.origin, referer);
-          return new Response(rewrittenHtml, {
-            status: upstream.status,
-            headers: {
-              ...EMBED_FRAME_HEADERS,
-              "Content-Type": contentType,
-            },
-          });
-        }
-
-        return new Response(upstream.body, {
-          status: upstream.status,
-          headers: {
-            ...EMBED_FRAME_HEADERS,
-            "Content-Type": contentType,
-          },
-        });
-      }
+      const clientUa = request.headers.get("User-Agent") || "";
+      const clientLang = request.headers.get("Accept-Language") || "";
 
       if (url.pathname === "/api/hls") {
-        const upstream = await proxyFetch(targetUrl, referer);
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          return jsonResponse({ error: "Método no permitido" }, 405, corsHeaders);
+        }
+
+        const manifestCacheKey = `hls:${proxySegments ? "full" : "eco"}:${initialCheck.url}:${referer}`;
+        const manifestCacheUrl = new URL(
+          `/__internal/hls-cache?k=${encodeURIComponent(manifestCacheKey)}`,
+          workerOrigin
+        ).toString();
+
+        // Caché corta de manifiestos (4 s): Map en *.workers.dev, caches.default en dominio propio
+        if (request.method === "GET") {
+          if (isWorkersDev) {
+            const cached = getMemoryCache(manifestCacheKey);
+            if (cached) {
+              return new Response(cached.body, {
+                status: 200,
+                headers: {
+                  ...corsHeaders,
+                  "Content-Type": cached.contentType,
+                  "Cache-Control": `public, max-age=${MANIFEST_CACHE_TTL_SECONDS}`,
+                  "X-Content-Type-Options": "nosniff",
+                  "X-Cache": "HIT-MEMORY",
+                  "X-BM-HLS-Mode": proxySegments ? "full" : "economic",
+                },
+              });
+            }
+          } else if (typeof caches !== "undefined" && caches.default) {
+            const edgeCached = await caches.default.match(new Request(manifestCacheUrl));
+            if (edgeCached) {
+              const hitHeaders = new Headers(edgeCached.headers);
+              for (const [k, v] of Object.entries(corsHeaders)) hitHeaders.set(k, v);
+              hitHeaders.set("X-Cache", "HIT-EDGE");
+              return new Response(edgeCached.body, { status: 200, headers: hitHeaders });
+            }
+          }
+        }
+
+        const fetched = await fetchWithSafeRedirects(initialCheck.url, workerOrigin, referer, {
+          method: "GET",
+          clientUa,
+          clientLang,
+        });
+        if (!fetched.ok) {
+          return jsonResponse(
+            {
+              error: fetched.check.error,
+              rejectedHost: fetched.check.rejectedHost || "",
+              ...(fetched.check.hop ? { hop: fetched.check.hop } : {}),
+            },
+            fetched.check.status,
+            corsHeaders
+          );
+        }
+
+        const { response: upstream, effectiveUrl } = fetched;
         if (!upstream.ok) {
+          if (upstream.body && typeof upstream.body.cancel === "function") {
+            await upstream.body.cancel().catch(() => {});
+          }
           return new Response(`Upstream HLS error ${upstream.status}`, {
             status: upstream.status,
-            headers: { ...CORS_HEADERS, "Content-Type": "text/plain; charset=utf-8" },
+            headers: {
+              ...corsHeaders,
+              "Content-Type": "text/plain; charset=utf-8",
+              "X-Content-Type-Options": "nosniff",
+            },
           });
         }
-        const effectiveUrl = upstream.url || targetUrl;
+
+        const contentLen = Number(upstream.headers.get("content-length") || "0");
+        if (contentLen > MAX_MANIFEST_BYTES) {
+          if (upstream.body && typeof upstream.body.cancel === "function") {
+            await upstream.body.cancel().catch(() => {});
+          }
+          return jsonResponse({ error: "Manifiesto HLS demasiado grande" }, 502, corsHeaders);
+        }
+
         const manifest = await upstream.text();
-        const rewritten = rewriteM3u8Manifest(manifest, effectiveUrl, referer, url.origin);
-        return new Response(rewritten, {
-          status: 200,
+        if (manifest.length > MAX_MANIFEST_BYTES) {
+          return jsonResponse({ error: "Manifiesto HLS demasiado grande" }, 502, corsHeaders);
+        }
+
+        const streamClass = classifyHlsStream(manifest, effectiveUrl);
+        const rewritten = rewriteM3u8Manifest(manifest, effectiveUrl, referer, workerOrigin, {
+          proxySegments,
+        });
+
+        const hlsHeaders = {
+          ...corsHeaders,
+          "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+          "Cache-Control": `public, max-age=${MANIFEST_CACHE_TTL_SECONDS}`,
+          "X-Content-Type-Options": "nosniff",
+          "X-Cache": "MISS",
+          "X-BM-HLS-Mode": proxySegments ? "full" : "economic",
+          "X-BM-Stream-Class": streamClass,
+        };
+
+        if (request.method === "GET") {
+          if (isWorkersDev) {
+            setMemoryCache(
+              manifestCacheKey,
+              rewritten,
+              "application/vnd.apple.mpegurl; charset=utf-8",
+              MANIFEST_CACHE_TTL_MS
+            );
+          } else if (typeof caches !== "undefined" && caches.default) {
+            const toCache = new Response(rewritten, { status: 200, headers: hlsHeaders });
+            if (ctx && typeof ctx.waitUntil === "function") {
+              ctx.waitUntil(caches.default.put(new Request(manifestCacheUrl), toCache));
+            }
+          }
+        }
+
+        return new Response(rewritten, { status: 200, headers: hlsHeaders });
+      }
+
+      // /api/proxy
+      if (!["GET", "HEAD", "POST"].includes(request.method)) {
+        return jsonResponse({ error: "Método no permitido" }, 405, corsHeaders);
+      }
+
+      let body = null;
+      let reqContentType = "";
+      if (request.method === "POST") {
+        const len = Number(request.headers.get("content-length") || "0");
+        if (len > MAX_PROXY_POST_BYTES) {
+          return jsonResponse({ error: "Cuerpo POST demasiado grande" }, 413, corsHeaders);
+        }
+        body = await request.arrayBuffer();
+        if (body.byteLength > MAX_PROXY_POST_BYTES) {
+          return jsonResponse({ error: "Cuerpo POST demasiado grande" }, 413, corsHeaders);
+        }
+        reqContentType = request.headers.get("content-type") || "";
+      }
+
+      const fetched = await fetchWithSafeRedirects(initialCheck.url, workerOrigin, referer, {
+        method: request.method,
+        body,
+        contentType: reqContentType,
+        range: request.headers.get("range") || "",
+        clientUa,
+        clientLang,
+      });
+      if (!fetched.ok) {
+        return proxyBlockedResponse(fetched.check, {
+          embedMode,
+          workerOrigin,
+          request,
+          corsHeaders,
+        });
+      }
+
+      const { response: upstream, effectiveUrl } = fetched;
+      const contentType = upstream.headers.get("content-type") || "application/octet-stream";
+
+      // Detectar manifiestos HLS devueltos por /api/proxy y aplicar modo económico + tope de tamaño
+      if (/mpegurl/i.test(contentType) || PLAYLIST_EXT_RE.test(effectiveUrl)) {
+        const contentLen = Number(upstream.headers.get("content-length") || "0");
+        if (contentLen > MAX_MANIFEST_BYTES) {
+          if (upstream.body && typeof upstream.body.cancel === "function") {
+            await upstream.body.cancel().catch(() => {});
+          }
+          return jsonResponse({ error: "Manifiesto HLS demasiado grande" }, 502, corsHeaders);
+        }
+        const manifest = await upstream.text();
+        if (manifest.length > MAX_MANIFEST_BYTES) {
+          return jsonResponse({ error: "Manifiesto HLS demasiado grande" }, 502, corsHeaders);
+        }
+        if (manifest.includes("#EXTM3U")) {
+          const streamClass = classifyHlsStream(manifest, effectiveUrl);
+          const rewritten = rewriteM3u8Manifest(manifest, effectiveUrl, referer, workerOrigin, {
+            proxySegments,
+          });
+          return new Response(rewritten, {
+            status: upstream.status,
+            headers: {
+              ...corsHeaders,
+              "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+              "Cache-Control": `public, max-age=${MANIFEST_CACHE_TTL_SECONDS}`,
+              "X-Content-Type-Options": "nosniff",
+              "X-BM-HLS-Mode": proxySegments ? "full" : "economic",
+              "X-BM-Stream-Class": streamClass,
+            },
+          });
+        }
+        return new Response(manifest, {
+          status: upstream.status,
           headers: {
-            ...CORS_HEADERS,
-            "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+            ...corsHeaders,
+            "Content-Type": contentType,
             "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
           },
         });
       }
 
-      return new Response(JSON.stringify({ error: "Ruta API no encontrada" }), {
-        status: 404,
-        headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" },
+      // HTML en modo embed: streaming con HTMLRewriter en una pasada y corte limpio por tamaño
+      if (embedMode && /text\/html/i.test(contentType)) {
+        const htmlLen = Number(upstream.headers.get("content-length") || "0");
+        if (htmlLen > MAX_HTML_BYTES) {
+          if (upstream.body && typeof upstream.body.cancel === "function") {
+            await upstream.body.cancel().catch(() => {});
+          }
+          return jsonResponse({ error: "Documento HTML demasiado grande" }, 502, corsHeaders);
+        }
+        let limitedStream = upstream.body;
+        if (upstream.body && typeof TransformStream !== "undefined") {
+          let seenBytes = 0;
+          const limiter = new TransformStream({
+            transform(chunk, controller) {
+              seenBytes += chunk.byteLength || 0;
+              if (seenBytes > MAX_HTML_BYTES) {
+                controller.terminate();
+                return;
+              }
+              controller.enqueue(chunk);
+            },
+          });
+          limitedStream = upstream.body.pipeThrough(limiter);
+        }
+        const limitedUpstream = new Response(limitedStream, {
+          status: upstream.status,
+          headers: upstream.headers,
+        });
+        return sanitizeAndRewriteHtmlResponse(limitedUpstream, effectiveUrl, workerOrigin, referer, {
+          corsHeaders,
+          proxySegments,
+        });
+      }
+
+      // Resto de respuestas (JS, CSS, claves HLS, JSON, etc.): streaming directo con cabeceras seguras
+      const outHeaders = new Headers();
+      outHeaders.set("Content-Type", contentType);
+      outHeaders.set("Cache-Control", "no-store");
+      outHeaders.set("Referrer-Policy", "strict-origin-when-cross-origin");
+      outHeaders.set("X-Content-Type-Options", "nosniff");
+      const passContentLength = upstream.headers.get("content-length");
+      if (passContentLength) outHeaders.set("Content-Length", passContentLength);
+      const passContentRange = upstream.headers.get("content-range");
+      if (passContentRange) outHeaders.set("Content-Range", passContentRange);
+      const passAcceptRanges = upstream.headers.get("accept-ranges");
+      if (passAcceptRanges) outHeaders.set("Accept-Ranges", passAcceptRanges);
+      for (const [k, v] of Object.entries(corsHeaders)) {
+        outHeaders.set(k, v);
+      }
+
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: outHeaders,
       });
     } catch (err) {
-      return new Response(
-        JSON.stringify({ error: err instanceof Error ? err.message : "Worker proxy error" }),
+      const isTimeout = err && err.name === "AbortError";
+      return jsonResponse(
         {
-          status: 502,
-          headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" },
-        }
+          error: isTimeout
+            ? "Tiempo de espera agotado al contactar el origen"
+            : err instanceof Error
+              ? err.message
+              : "Worker proxy error",
+        },
+        isTimeout ? 504 : 502,
+        corsHeaders
       );
     }
+  },
+
+  async scheduled(controller, env, ctx) {
+    // Nunca calcular isWorkersDev ni leer `request` / `location` dentro de scheduled().
+    ctx.waitUntil(runHealthCheck(env));
   },
 };

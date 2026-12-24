@@ -4,6 +4,7 @@ import {
   isCloudflareSafeUrl,
   scoreStrictEventMatch,
 } from "./_extractor.js";
+import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
 const PPV_API = "https://api.ppv.st/api/streams";
 
@@ -57,13 +58,12 @@ const provider = {
   buildSearchHurl() {
     return "https://ppv.st/";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
+    const { signal = null, onRejectedHost = null } = options;
     try {
       let json = null;
       try {
-        const directResp = await fetch(PPV_API, {
-          signal: AbortSignal.timeout(4500),
-        });
+        const directResp = await fetchWithTimeout(PPV_API, {}, 4500, signal);
         if (directResp.ok) {
           json = await directResp.json();
         }
@@ -71,10 +71,18 @@ const provider = {
         // fallback to proxy below
       }
 
-      if (!json) {
-        const proxyResp = await fetch(buildProxyUrl(PPV_API, this.origen), {
-          signal: AbortSignal.timeout(5500),
-        });
+      if (!json && !signal?.aborted) {
+        const proxyResp = await fetchWithTimeout(
+          buildProxyUrl(PPV_API, this.origen),
+          {},
+          5500,
+          signal
+        );
+        if (proxyResp.status === 403) {
+          const blocked = await inspectProxyForbidden(proxyResp, PPV_API, "proxy");
+          if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+          return [];
+        }
         if (!proxyResp.ok) return [];
         json = await proxyResp.json();
       }

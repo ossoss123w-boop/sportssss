@@ -1,3 +1,5 @@
+import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
+
 const PLAYER_URL_HINT =
   /(embed|player|playstream|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max)/i;
 
@@ -418,12 +420,15 @@ export async function unwrapUrlToHls(
   providerMeta,
   canalLabel = "",
   calidadHint = "720p",
-  exacto = true
+  exacto = true,
+  options = {}
 ) {
+  const { signal = null, onRejectedHost = null } = options;
   const results = [];
   const seen = new Set();
 
   const walk = async (url, ref, depth = 0) => {
+    if (signal?.aborted) return;
     if (!url || seen.has(url) || depth > 5 || !isCloudflareSafeUrl(url)) return;
     seen.add(url);
 
@@ -444,9 +449,17 @@ export async function unwrapUrlToHls(
     }
 
     try {
-      const resp = await fetch(buildProxyUrl(url, ref || providerMeta.origen), {
-        signal: AbortSignal.timeout(4500),
-      });
+      const resp = await fetchWithTimeout(
+        buildProxyUrl(url, ref || providerMeta.origen),
+        {},
+        4500,
+        signal
+      );
+      if (resp.status === 403) {
+        const blocked = await inspectProxyForbidden(resp, url, "proxy");
+        if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+        return;
+      }
       if (!resp.ok) return;
       const html = await resp.text();
       const found = extractEmbedSourcesFromHtml(html, url, providerMeta, canalLabel, exacto);
@@ -530,14 +543,21 @@ function qualityFromResolution(maxWidth, maxHeight, fallback = "720p") {
  * Parses real #EXT-X-STREAM-INF RESOLUTION=WxH (e.g. 1920x1080 vs 1280x720)
  * and verifies the highest-resolution variant segment in <=3.5s.
  */
-export async function probeHlsSource(source) {
+export async function probeHlsSource(source, options = {}) {
+  const { signal = null, onRejectedHost = null } = options;
   if (!source || source.tipo !== "hls") return source;
   try {
-    const resp = await fetch(source.url, { signal: AbortSignal.timeout(3500) });
+    const resp = await fetchWithTimeout(source.url, {}, 3500, signal);
+    if (resp.status === 403) {
+      const blocked = await inspectProxyForbidden(resp, source.rawUrl || source.url, "hls");
+      if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+      return { ...source, verificado: false, rejectedHost: blocked?.rejectedHost || "" };
+    }
     if (!resp.ok) return { ...source, verificado: false };
     const manifest = await resp.text();
     if (!manifest.includes("#EXTM3U")) return { ...source, verificado: false };
 
+    const streamClass = resp.headers.get("X-BM-Stream-Class") || "";
     const variants = parseMasterManifestVariants(manifest);
     const bestVariant = variants[0] || null;
     const maxWidth = bestVariant?.width || 0;
@@ -555,17 +575,31 @@ export async function probeHlsSource(source) {
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith("#"));
 
-    if (lines.length === 0) return { ...source, verificado: false };
+    if (lines.length === 0) return { ...source, verificado: false, streamClass };
 
     const firstUri = bestVariant?.uri || lines[0];
     if (firstUri.startsWith("/api/hls")) {
-      const varResp = await fetch(firstUri, { signal: AbortSignal.timeout(3500) });
+      const varResp = await fetchWithTimeout(firstUri, {}, 3500, signal);
+      if (varResp.status === 403) {
+        const blocked = await inspectProxyForbidden(varResp, firstUri, "hls");
+        if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+        return {
+          ...source,
+          calidad: realQuality,
+          maxHeight,
+          resolucionExacta,
+          streamClass,
+          rejectedHost: blocked?.rejectedHost || "",
+          verificado: false,
+        };
+      }
       if (!varResp.ok) {
         return {
           ...source,
           calidad: realQuality,
           maxHeight,
           resolucionExacta,
+          streamClass,
           verificado: false,
         };
       }
@@ -648,6 +682,7 @@ export async function probeHlsSource(source) {
       calidad: realQuality,
       maxHeight,
       resolucionExacta,
+      streamClass,
       verificado: true,
     };
   } catch {
@@ -655,7 +690,8 @@ export async function probeHlsSource(source) {
   }
 }
 
-export async function resolverFuente(evento, providerMeta, searchUrls) {
+export async function resolverFuente(evento, providerMeta, searchUrls, options = {}) {
+  const { signal = null, onRejectedHost = null } = options;
   const queryText = [evento.local, evento.visitante].filter(Boolean).join(" ") || evento.liga || "";
   const candidates = Array.isArray(searchUrls)
     ? searchUrls
@@ -673,25 +709,34 @@ export async function resolverFuente(evento, providerMeta, searchUrls) {
   };
 
   for (const pageUrl of candidates) {
-    if (aggregated.length >= MAX_SOURCES) break;
+    if (signal?.aborted || aggregated.length >= MAX_SOURCES) break;
     try {
-      const resp = await fetch(buildProxyUrl(pageUrl, providerMeta.origen), {
-        signal: AbortSignal.timeout(5000),
-      });
+      const resp = await fetchWithTimeout(
+        buildProxyUrl(pageUrl, providerMeta.origen),
+        {},
+        5000,
+        signal
+      );
+      if (resp.status === 403) {
+        const blocked = await inspectProxyForbidden(resp, pageUrl, "proxy");
+        if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+        continue;
+      }
       if (!resp.ok) continue;
       const html = await resp.text();
 
       // Strict matching: only follow anchor links on the schedule page that match BOTH teams/event!
       const eventLinks = findMatchingEventLinks(html, pageUrl, evento);
       for (const evLink of eventLinks) {
-        if (aggregated.length >= MAX_SOURCES) break;
+        if (signal?.aborted || aggregated.length >= MAX_SOURCES) break;
         const unwrapped = await unwrapUrlToHls(
           evLink,
           pageUrl,
           providerMeta,
           providerMeta.nombre,
           "720p",
-          true
+          true,
+          { signal, onRejectedHost }
         );
         for (const s of unwrapped) {
           pushUnique(s);

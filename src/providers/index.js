@@ -21,6 +21,7 @@ import sportlemon from "./sportlemon.js";
 import tizCycling from "./tiz-cycling.js";
 import ppvSt from "./ppv-st.js";
 import { probeHlsSource } from "./_extractor.js";
+import { fetchProviderRanking } from "../utils/network.js";
 
 export const PROVEEDORES = [
   ppvSt,
@@ -133,28 +134,121 @@ function rankProveedor1080(proveedorId = "") {
   return 3;
 }
 
-export async function buscarFuentesEvento(evento) {
-  const candidatos = porDeporte(evento.deporte);
-  const resultados = await Promise.allSettled(
-    candidatos.map((prov) => prov.buscar(evento))
-  );
+function getProviderScore(rankingMap, providerId) {
+  const entry = rankingMap?.[providerId];
+  if (!entry || typeof entry.score !== "number") return -1;
+  return entry.score;
+}
+
+const EVENT_CACHE_TTL_MS = 90 * 1000;
+const MAX_EVENT_CACHE_ENTRIES = 50;
+const eventSourcesCache = new Map();
+
+function normalizeDedupeUrl(raw = "") {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    u.hash = "";
+    const drop = [
+      "fbclid",
+      "gclid",
+      "dclid",
+      "msclkid",
+      "yclid",
+      "mc_eid",
+      "mc_cid",
+      "ref_src",
+      "igshid",
+      "_ga",
+      "_gl",
+    ];
+    for (const k of drop) u.searchParams.delete(k);
+    u.hostname = u.hostname.toLowerCase();
+    return u.toString().replace(/\/+$/, "");
+  } catch {
+    return s.replace(/\/+$/, "");
+  }
+}
+
+function getCachedEventSources(key) {
+  const entry = eventSourcesCache.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    eventSourcesCache.delete(key);
+    return null;
+  }
+  return entry.fuentes;
+}
+
+function setCachedEventSources(key, fuentes) {
+  if (!key || !Array.isArray(fuentes) || fuentes.length === 0) return;
+  const now = Date.now();
+  for (const [k, v] of eventSourcesCache.entries()) {
+    if (now >= v.expiresAt) eventSourcesCache.delete(k);
+  }
+  while (eventSourcesCache.size >= MAX_EVENT_CACHE_ENTRIES) {
+    const oldest = eventSourcesCache.keys().next().value;
+    if (oldest === undefined) break;
+    eventSourcesCache.delete(oldest);
+  }
+  eventSourcesCache.set(key, {
+    expiresAt: now + EVENT_CACHE_TTL_MS,
+    fuentes,
+  });
+}
+
+export async function buscarFuentesEvento(evento, options = {}) {
+  const { signal = null, onRejectedHost = null, forceRefresh = false } = options;
+  if (signal?.aborted) return [];
+
+  const cacheKey = String(evento?.id || `${evento?.deporte || ""}:${evento?.titulo || ""}`).trim();
+  if (!forceRefresh && cacheKey) {
+    const cached = getCachedEventSources(cacheKey);
+    if (cached) return cached;
+  }
+
+  const rankingData = await fetchProviderRanking({ signal });
+  const rankingMap = rankingData?.targets || {};
+
+  const candidatos = [...porDeporte(evento.deporte)].sort((a, b) => {
+    const scoreA = getProviderScore(rankingMap, a.id);
+    const scoreB = getProviderScore(rankingMap, b.id);
+    if (scoreA !== scoreB) return scoreB - scoreA;
+    return rankProveedor1080(a.id) - rankProveedor1080(b.id);
+  });
 
   const fuentes = [];
   const vistas = new Set();
 
-  for (const res of resultados) {
-    if (res.status !== "fulfilled" || !Array.isArray(res.value)) continue;
-    for (const f of res.value) {
-      const clave = f.rawUrl || f.url;
-      if (!vistas.has(clave)) {
-        vistas.add(clave);
-        fuentes.push(f);
+  // Fan-out en lotes de 6 para no saturar navegadores de Smart TV ni subrequests
+  const BATCH_SIZE = 6;
+  for (let i = 0; i < candidatos.length; i += BATCH_SIZE) {
+    if (signal?.aborted) return [];
+    const batch = candidatos.slice(i, i + BATCH_SIZE);
+    const resultados = await Promise.allSettled(
+      batch.map((prov) => prov.buscar(evento, { signal, onRejectedHost }))
+    );
+
+    for (const res of resultados) {
+      if (res.status !== "fulfilled" || !Array.isArray(res.value)) continue;
+      for (const f of res.value) {
+        // Deduplicación estricta por URL normalizada preservando respaldos de la misma calidad
+        const clave = normalizeDedupeUrl(f.rawUrl || f.url);
+        if (clave && !vistas.has(clave)) {
+          vistas.add(clave);
+          fuentes.push({
+            ...f,
+            rankingScore: getProviderScore(rankingMap, f.proveedorId),
+          });
+        }
       }
     }
   }
 
-  // Probe up to 24 HLS candidates via /api/hls to read real #EXT-X-STREAM-INF RESOLUTION=WxH
-  // so 1920x1080 verified streams rank strictly above 720p fallback streams
+  if (signal?.aborted) return [];
+
+  // Sondear hasta 24 candidatos HLS via /api/hls (modo económico por defecto)
   const hlsIndices = [];
   fuentes.forEach((f, idx) => {
     if (f.tipo === "hls" && hlsIndices.length < 24) {
@@ -162,13 +256,16 @@ export async function buscarFuentesEvento(evento) {
     }
   });
 
-  if (hlsIndices.length > 0) {
+  const PROBE_BATCH = 6;
+  for (let i = 0; i < hlsIndices.length; i += PROBE_BATCH) {
+    if (signal?.aborted) return [];
+    const slice = hlsIndices.slice(i, i + PROBE_BATCH);
     const probes = await Promise.allSettled(
-      hlsIndices.map((idx) => probeHlsSource(fuentes[idx]))
+      slice.map((idx) => probeHlsSource(fuentes[idx], { signal, onRejectedHost }))
     );
-    probes.forEach((res, i) => {
+    probes.forEach((res, j) => {
       if (res.status === "fulfilled" && res.value) {
-        fuentes[hlsIndices[i]] = res.value;
+        fuentes[slice[j]] = res.value;
       }
     });
   }
@@ -178,8 +275,14 @@ export async function buscarFuentesEvento(evento) {
     if (tierDiff !== 0) return tierDiff;
     const calDiff = rankCalidad(a) - rankCalidad(b);
     if (calDiff !== 0) return calDiff;
+    const scoreDiff = (b.rankingScore ?? -1) - (a.rankingScore ?? -1);
+    if (scoreDiff !== 0) return scoreDiff;
     return rankProveedor1080(a.proveedorId) - rankProveedor1080(b.proveedorId);
   });
+
+  if (!signal?.aborted && cacheKey && fuentes.length > 0) {
+    setCachedEventSources(cacheKey, fuentes);
+  }
 
   return fuentes;
 }

@@ -27,3 +27,82 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Modo Smart TV / Lite (activado por UA TV, flechas 37-40 o botón manual)    */
+/* -------------------------------------------------------------------------- */
+
+html.tv-mode,
+body.tv-mode,
+html.lite-mode,
+body.lite-mode {
+  scroll-behavior: auto !important;
+}
+
+.tv-mode *,
+.lite-mode * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  scroll-behavior: auto !important;
+  transition-duration: 0.001ms !important;
+}
+
+.tv-mode .animate-pulse,
+.tv-mode .animate-spin,
+.lite-mode .animate-pulse,
+.lite-mode .animate-spin {
+  animation: none !important;
+}
+
+.tv-mode header,
+.lite-mode header {
+  background-color: #070a0f !important;
+}
+
+/* Contorno de foco de alto contraste para mando a distancia (sin recortes en contain: layout paint) */
+.tv-mode [data-focusable]:focus,
+.tv-mode [data-focusable]:focus-visible,
+.tv-mode button:focus-visible,
+.tv-mode a:focus-visible,
+.tv-mode select:focus-visible,
+.tv-mode input:focus-visible,
+.lite-mode [data-focusable]:focus,
+.lite-mode [data-focusable]:focus-visible {
+  outline: 3px solid #facc15 !important;
+  outline-offset: -3px !important;
+  position: relative;
+  z-index: 30;
+}
+
+/* Tamaño mínimo táctil / mando de 48 px en modo TV */
+.tv-mode [data-focusable],
+.tv-mode [data-modal-content="true"] button,
+.tv-mode [data-modal-content="true"] select,
+.tv-mode [data-modal-content="true"] a[href] {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Rendimiento de parrilla (Fase 4) sin virtualización destructiva            */
+/* -------------------------------------------------------------------------- */
+
+.bm-event-card {
+  content-visibility: auto;
+  contain: layout paint;
+  contain-intrinsic-size: auto 340px;
+}
+
+.bm-channel-card {
+  content-visibility: auto;
+  contain: layout paint;
+  contain-intrinsic-size: auto 74px;
+}
+
+/* Pausar animaciones continuas cuando la pestaña está oculta */
+html.page-hidden .animate-pulse,
+html.page-hidden .animate-spin {
+  animation-play-state: paused !important;
+}

@@ -4,6 +4,7 @@ import {
   resolverFuente,
   scoreStrictEventMatch,
 } from "./_extractor.js";
+import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
 const DADDY_ORIGINS = ["https://thedaddy.pk", "https://thedaddy.li"];
 
@@ -27,16 +28,25 @@ const provider = {
   buildSearchHurl() {
     return "https://thedaddy.pk/";
   },
-  async buscar(evento) {
+  async buscar(evento, options = {}) {
+    const { signal = null, onRejectedHost = null } = options;
     const out = [];
     const seen = new Set();
 
     for (const origin of DADDY_ORIGINS) {
-      if (out.length > 0) break;
+      if (signal?.aborted || out.length > 0) break;
       try {
-        const resp = await fetch(buildProxyUrl(`${origin}/`, origin), {
-          signal: AbortSignal.timeout(5500),
-        });
+        const resp = await fetchWithTimeout(
+          buildProxyUrl(`${origin}/`, origin),
+          {},
+          5500,
+          signal
+        );
+        if (resp.status === 403) {
+          const blocked = await inspectProxyForbidden(resp, `${origin}/`, "proxy");
+          if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+          continue;
+        }
         if (!resp.ok) continue;
         const html = await resp.text();
 
@@ -75,9 +85,16 @@ const provider = {
         const resolved = await Promise.allSettled(
           channels.slice(0, 4).map(async (ch) => {
             try {
-              const wResp = await fetch(buildProxyUrl(ch.watchUrl, `${origin}/`), {
-                signal: AbortSignal.timeout(4500),
-              });
+              const wResp = await fetchWithTimeout(
+                buildProxyUrl(ch.watchUrl, `${origin}/`),
+                {},
+                4500,
+                signal
+              );
+              if (wResp.status === 403) {
+                const blocked = await inspectProxyForbidden(wResp, ch.watchUrl, "proxy");
+                if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+              }
               if (wResp.ok) {
                 const wHtml = await wResp.text();
                 const ifrMatch = wHtml.match(
@@ -129,7 +146,10 @@ const provider = {
 
     if (out.length > 0) return out.slice(0, 6);
 
-    return resolverFuente(evento, this, ["https://thedaddy.pk/"]);
+    return resolverFuente(evento, this, ["https://thedaddy.pk/"], {
+      signal,
+      onRejectedHost,
+    });
   },
 };
 

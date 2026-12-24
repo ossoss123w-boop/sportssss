@@ -1,4 +1,8 @@
-name = "bymontana"
+# Configuración de despliegue automático GitHub → Cloudflare Workers Builds.
+# Al subir cambios al repositorio, Cloudflare lee este archivo y aplica el
+# Worker, los assets estáticos, el binding KV y el Cron Trigger automáticamente.
+
+name = "sportssss"
 main = "worker/index.js"
 compatibility_date = "2026-12-01"
 
@@ -7,3 +11,11 @@ directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
+
+[[kv_namespaces]]
+binding = "RANKING_KV"
+id = "f4e218474f254e369e790f284d4ad576"
+
+[triggers]
+# 144 escrituras KV/día (muy por debajo del límite gratuito de 1.000/día)
+crons = ["*/10 * * * *"]

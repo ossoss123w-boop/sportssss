@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Loader2,
   Play,
   Radio,
   RefreshCw,
@@ -17,11 +18,21 @@ import {
 } from "./providers/index.js";
 import { cargarEventosDeportivos } from "./services/sportsData.js";
 import { TV_CHANNELS_24_7, resolverCanalTv24 } from "./services/tvChannels.js";
-import StreamModal from "./components/StreamModal.jsx";
+import { applyTopPreconnectHints, fetchProviderRanking } from "./utils/network.js";
+import {
+  closeModalFocusTrap,
+  initTvMode,
+  isTvModeActive,
+  openModalFocusTrap,
+  subscribeTvMode,
+  toggleTvMode,
+} from "./utils/tv-nav.js";
 import heroStadiumImg from "./assets/images/hero_stadium_spotlight_1796469597991.jpg";
 import footballArenaImg from "./assets/images/card_football_arena_1796469599551.jpg";
 import motorsportNightImg from "./assets/images/card_motorsport_night_1796469597496.jpg";
 import basketballCourtImg from "./assets/images/card_basketball_court_1796469597889.jpg";
+
+const StreamModal = lazy(() => import("./components/StreamModal.jsx"));
 
 const TEAM_PALETTES = [
   ["#0284C7", "#0369A1"],
@@ -123,6 +134,10 @@ function ResilientBadge({ src, alt, fallbackText, variant = "crest" }) {
       <img
         src={src}
         alt={alt}
+        width="160"
+        height="180"
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
         className="relative z-10 h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
@@ -135,6 +150,10 @@ function ResilientBadge({ src, alt, fallbackText, variant = "crest" }) {
       <img
         src={src}
         alt={alt}
+        width="48"
+        height="48"
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
         className="h-full w-full object-contain"
@@ -162,6 +181,10 @@ function EventThumbnail({ evento }) {
           <img
             src={evento.portada}
             alt={evento.local}
+            width="640"
+            height="360"
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setCoverFailed(true)}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
@@ -174,6 +197,8 @@ function EventThumbnail({ evento }) {
             src={backdrop}
             alt=""
             aria-hidden="true"
+            loading="lazy"
+            decoding="async"
             className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
           />
           {/* Left Fighter / Athlete */}
@@ -218,6 +243,8 @@ function EventThumbnail({ evento }) {
               src={backdrop}
               alt=""
               aria-hidden="true"
+              loading="lazy"
+              decoding="async"
               className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-18 mix-blend-luminosity"
             />
             <ResilientBadge
@@ -238,6 +265,8 @@ function EventThumbnail({ evento }) {
               src={backdrop}
               alt=""
               aria-hidden="true"
+              loading="lazy"
+              decoding="async"
               className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-18 mix-blend-luminosity"
             />
             <ResilientBadge
@@ -261,6 +290,10 @@ function EventThumbnail({ evento }) {
           <img
             src={backdrop}
             alt={evento.local}
+            width="640"
+            height="360"
+            loading="lazy"
+            decoding="async"
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-black/25" />
@@ -270,6 +303,10 @@ function EventThumbnail({ evento }) {
                 <img
                   src={evento.logoLiga}
                   alt={evento.liga}
+                  width="36"
+                  height="36"
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setLeagueFailed(true)}
                   className="h-full w-full object-contain"
@@ -321,9 +358,34 @@ export default function App() {
   const [eventoModal, setEventoModal] = useState(null);
   const [fuentesModal, setFuentesModal] = useState([]);
   const [extrayendoFuentes, setExtrayendoFuentes] = useState(false);
+  const [rejectedHosts, setRejectedHosts] = useState([]);
   const [canalIdiomaFiltro, setCanalIdiomaFiltro] = useState("ALL");
+  const [modoTv, setModoTv] = useState(() => isTvModeActive());
+  const [limiteEventosVisibles, setLimiteEventosVisibles] = useState(150);
 
   const carruselRef = useRef(null);
+  const activeFetchCtrlRef = useRef(null);
+
+  useEffect(() => {
+    const cleanup = initTvMode();
+    setModoTv(isTvModeActive());
+    const unsub = subscribeTvMode((active) => setModoTv(active));
+    const onVisibility = () => {
+      document.documentElement.classList.toggle("page-hidden", document.hidden);
+    };
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      document.documentElement.classList.remove("page-hidden");
+      unsub();
+      cleanup();
+    };
+  }, []);
+
+  useEffect(() => {
+    setLimiteEventosVisibles(150);
+  }, [categoriaActiva, subcategoriaActiva, estadoFiltro, busqueda]);
 
   const recargarEventos = useCallback(async () => {
     setCargandoEventos(true);
@@ -359,6 +421,38 @@ export default function App() {
       });
     return () => {
       cancelado = true;
+    };
+  }, []);
+
+  // Precalentar ranking (caché 90 s) y añadir preconnect/dns-prefetch para los 3 dominios principales
+  useEffect(() => {
+    let cancelado = false;
+    fetchProviderRanking()
+      .then((data) => {
+        if (cancelado) return;
+        const targets = data?.targets || {};
+        const ordenados = [...PROVEEDORES].sort((a, b) => {
+          const sa = typeof targets[a.id]?.score === "number" ? targets[a.id].score : -1;
+          const sb = typeof targets[b.id]?.score === "number" ? targets[b.id].score : -1;
+          return sb - sa;
+        });
+        applyTopPreconnectHints(ordenados.slice(0, 6).map((p) => p.origen));
+      })
+      .catch(() => {
+        if (!cancelado) {
+          applyTopPreconnectHints([
+            "https://api.ppv.st",
+            "https://api.wqxag.com",
+            "https://thedaddy.pk",
+          ]);
+        }
+      });
+    return () => {
+      cancelado = true;
+      if (activeFetchCtrlRef.current) {
+        activeFetchCtrlRef.current.abort();
+        activeFetchCtrlRef.current = null;
+      }
     };
   }, []);
 
@@ -434,45 +528,116 @@ export default function App() {
     [eventosFiltrados]
   );
 
-  const abrirReproductor = useCallback(async (evento) => {
-    if (!evento) return;
-    setEventoModal(evento);
-    setFuentesModal(evento.fuentes || []);
-    setExtrayendoFuentes(true);
-    try {
-      const fuentes = await buscarFuentesEvento(evento);
-      setFuentesModal(fuentes);
-      setEventos((prev) =>
-        prev.map((item) =>
-          item.id === evento.id ? { ...item, fuentes } : item
-        )
-      );
-    } finally {
-      setExtrayendoFuentes(false);
-    }
+  const registrarHostRechazado = useCallback((info) => {
+    const host = info?.rejectedHost;
+    if (!host) return;
+    setRejectedHosts((prev) => (prev.includes(host) ? prev : [...prev, host].slice(0, 8)));
   }, []);
 
-  const abrirCanalTv24 = useCallback(async (canal) => {
-    if (!canal) return;
-    const pseudoEvento = {
-      id: canal.id,
-      deporte: "Futbol",
-      liga: `${canal.categoria} · Canal TV 24/7`,
-      local: canal.nombre,
-      visitante: "",
-      estado: "EN DIRECTO",
-      esCanalTv: true,
-    };
-    setEventoModal(pseudoEvento);
-    setFuentesModal([]);
-    setExtrayendoFuentes(true);
-    try {
-      const fuentes = await resolverCanalTv24(canal);
-      setFuentesModal(fuentes);
-    } finally {
-      setExtrayendoFuentes(false);
+  const cerrarReproductor = useCallback(({ fromPopstate = false } = {}) => {
+    if (activeFetchCtrlRef.current) {
+      activeFetchCtrlRef.current.abort();
+      activeFetchCtrlRef.current = null;
     }
+    setEventoModal(null);
+    setExtrayendoFuentes(false);
+    setRejectedHosts([]);
+    closeModalFocusTrap({ fromPopstate });
   }, []);
+
+  const abrirReproductor = useCallback(
+    async (evento) => {
+      if (!evento) return;
+      const triggerEl =
+        typeof document !== "undefined" && document.activeElement !== document.body
+          ? document.activeElement
+          : null;
+
+      if (activeFetchCtrlRef.current) {
+        activeFetchCtrlRef.current.abort();
+      }
+      const controller = new AbortController();
+      activeFetchCtrlRef.current = controller;
+
+      setEventoModal(evento);
+      setFuentesModal(evento.fuentes || []);
+      setRejectedHosts([]);
+      setExtrayendoFuentes(true);
+
+      // Una sola entrada de historial + espera al montaje real de [data-modal-content="true"]
+      openModalFocusTrap({
+        getContainer: () => document.querySelector('[data-modal-content="true"]'),
+        onBack: (opts) => cerrarReproductor(opts),
+        triggerEl,
+      });
+
+      try {
+        const fuentes = await buscarFuentesEvento(evento, {
+          signal: controller.signal,
+          onRejectedHost: registrarHostRechazado,
+        });
+        if (controller.signal.aborted) return;
+        setFuentesModal(fuentes);
+        setEventos((prev) =>
+          prev.map((item) =>
+            item.id === evento.id ? { ...item, fuentes } : item
+          )
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setExtrayendoFuentes(false);
+        }
+      }
+    },
+    [cerrarReproductor, registrarHostRechazado]
+  );
+
+  const abrirCanalTv24 = useCallback(
+    async (canal) => {
+      if (!canal) return;
+      const triggerEl =
+        typeof document !== "undefined" && document.activeElement !== document.body
+          ? document.activeElement
+          : null;
+
+      if (activeFetchCtrlRef.current) {
+        activeFetchCtrlRef.current.abort();
+      }
+      const controller = new AbortController();
+      activeFetchCtrlRef.current = controller;
+
+      const pseudoEvento = {
+        id: canal.id,
+        deporte: "Futbol",
+        liga: `${canal.categoria} · Canal TV 24/7`,
+        local: canal.nombre,
+        visitante: "",
+        estado: "EN DIRECTO",
+        esCanalTv: true,
+      };
+      setEventoModal(pseudoEvento);
+      setFuentesModal([]);
+      setRejectedHosts([]);
+      setExtrayendoFuentes(true);
+
+      openModalFocusTrap({
+        getContainer: () => document.querySelector('[data-modal-content="true"]'),
+        onBack: (opts) => cerrarReproductor(opts),
+        triggerEl,
+      });
+
+      try {
+        const fuentes = await resolverCanalTv24(canal);
+        if (controller.signal.aborted) return;
+        setFuentesModal(fuentes);
+      } finally {
+        if (!controller.signal.aborted) {
+          setExtrayendoFuentes(false);
+        }
+      }
+    },
+    [cerrarReproductor]
+  );
 
   const canalesTvFiltrados = useMemo(() => {
     if (canalIdiomaFiltro === "ALL") return TV_CHANNELS_24_7;
@@ -486,7 +651,10 @@ export default function App() {
   const desplazarCarrusel = (direccion) => {
     const el = carruselRef.current;
     if (!el) return;
-    el.scrollBy({ left: direccion * 620, behavior: "smooth" });
+    el.scrollBy({
+      left: direccion * 620,
+      behavior: isTvModeActive() ? "auto" : "smooth",
+    });
   };
 
   const limpiarFiltros = () => {
@@ -561,10 +729,25 @@ export default function App() {
             </a>
           </nav>
 
-          {/* Zone 3: 1 primary action */}
-          <div className="flex shrink-0 items-center">
+          {/* Zone 3: TV mode manual toggle + primary action */}
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
+              data-focusable="true"
+              aria-pressed={modoTv}
+              onClick={() => toggleTvMode()}
+              title="Activar o desactivar modo Smart TV y navegación con mando"
+              className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                modoTv
+                  ? "border-amber-400 bg-amber-400 text-zinc-950"
+                  : "border-white/15 bg-[#121721] text-zinc-200 hover:border-white/30 hover:text-white"
+              }`}
+            >
+              {modoTv ? "Modo TV: ON" : "Modo TV"}
+            </button>
+            <button
+              type="button"
+              data-focusable="true"
               onClick={handleVerDirectoHeader}
               className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
             >
@@ -584,6 +767,7 @@ export default function App() {
             <img
               src={heroStadiumImg}
               alt="Estadio deportivo iluminado en partido nocturno"
+              decoding="async"
               className="h-full w-full object-cover object-right opacity-85"
             />
             <div className="absolute inset-0 bg-gradient-to-r from-[#070A0F] via-[#070A0F]/85 to-[#070A0F]/15" />
@@ -613,6 +797,7 @@ export default function App() {
                 {eventoDestacado ? (
                   <button
                     type="button"
+                    data-focusable="true"
                     onClick={() => abrirReproductor(eventoDestacado)}
                     className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg bg-white px-6 py-3 text-sm font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
                   >
@@ -622,6 +807,7 @@ export default function App() {
                 ) : (
                   <a
                     href="#cartelera"
+                    data-focusable="true"
                     className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-white px-6 py-3 text-sm font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
                   >
                     Explorar programación
@@ -649,6 +835,7 @@ export default function App() {
                 <button
                   key={cat}
                   type="button"
+                  data-focusable="true"
                   onClick={() => {
                     setCategoriaActiva(cat);
                     setSubcategoriaActiva("Todas");
@@ -706,6 +893,7 @@ export default function App() {
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
               <input
                 type="search"
+                data-focusable="true"
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
                 placeholder="Buscar equipo, liga o competición..."
@@ -730,6 +918,7 @@ export default function App() {
                     <button
                       key={opt.id}
                       type="button"
+                      data-focusable="true"
                       onClick={() => setEstadoFiltro(opt.id)}
                       className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                         activo
@@ -745,6 +934,7 @@ export default function App() {
 
               <button
                 type="button"
+                data-focusable="true"
                 onClick={recargarEventos}
                 disabled={cargandoEventos}
                 className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-white/10 bg-[#10151E] px-3.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
@@ -815,6 +1005,7 @@ export default function App() {
                     <button
                       key={`strip-${ev.id}`}
                       type="button"
+                      data-focusable="true"
                       onClick={() => abrirReproductor(ev)}
                       className="group w-[272px] shrink-0 cursor-pointer snap-start text-left sm:w-[296px]"
                     >
@@ -920,80 +1111,98 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {eventosFiltrados.map((ev) => {
-                const provsCompatibles = porDeporte(ev.deporte);
-                const enlacesManuales = provsCompatibles.slice(0, 3);
-                const queryEvento = [ev.local, ev.visitante]
-                  .filter(Boolean)
-                  .join(" ");
-                const titulo = ev.visitante
-                  ? `${ev.local} vs ${ev.visitante}`
-                  : ev.local;
+            <>
+              <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {(eventosFiltrados.length > 150
+                  ? eventosFiltrados.slice(0, limiteEventosVisibles)
+                  : eventosFiltrados
+                ).map((ev) => {
+                  const provsCompatibles = porDeporte(ev.deporte);
+                  const enlacesManuales = provsCompatibles.slice(0, 3);
+                  const queryEvento = [ev.local, ev.visitante]
+                    .filter(Boolean)
+                    .join(" ");
+                  const titulo = ev.visitante
+                    ? `${ev.local} vs ${ev.visitante}`
+                    : ev.local;
 
-                return (
-                  <article
-                    key={ev.id}
-                    className="group flex flex-col justify-between overflow-hidden rounded-xl border border-white/8 bg-[#10151E] transition-colors hover:border-white/20"
+                  return (
+                    <article
+                      key={ev.id}
+                      className="bm-event-card group flex flex-col justify-between overflow-hidden rounded-xl border border-white/8 bg-[#10151E] transition-colors hover:border-white/20"
+                    >
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => abrirReproductor(ev)}
+                          aria-label={`Ver señales de ${titulo}`}
+                          className="block w-full cursor-pointer text-left"
+                        >
+                          <EventThumbnail evento={ev} />
+                        </button>
+
+                        <div className="px-4 pt-3.5">
+                          <h3 className="line-clamp-2 text-base font-bold leading-snug text-white">
+                            {titulo}
+                          </h3>
+                          <p className="mt-1.5 text-xs text-zinc-400 tabular-nums">
+                            {ev.liga} · {formatearHoraLocal(ev.inicio_utc)} ·{" "}
+                            {provsCompatibles.length} fuentes
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex flex-col gap-2.5 border-t border-white/8 p-4">
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          onClick={() => abrirReproductor(ev)}
+                          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
+                        >
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                          {ev.fuentes?.length
+                            ? `${ev.fuentes.length} señales listas`
+                            : "Ver señales"}
+                        </button>
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-zinc-500">
+                          <span>Manual:</span>
+                          {enlacesManuales.map((prov, idx) => (
+                            <span key={prov.id} className="inline-flex items-center gap-2">
+                              <a
+                                href={prov.buildSearchHurl(queryEvento, ev)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-zinc-400 transition-colors hover:text-white hover:underline"
+                              >
+                                {prov.nombre}
+                              </a>
+                              {idx < enlacesManuales.length - 1 && (
+                                <span aria-hidden="true" className="text-zinc-700">
+                                  ·
+                                </span>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+              {eventosFiltrados.length > limiteEventosVisibles && (
+                <div className="mt-6 flex justify-center">
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    onClick={() => setLimiteEventosVisibles((prev) => prev + 60)}
+                    className="cursor-pointer rounded-lg border border-white/15 bg-[#121721] px-6 py-3 text-xs font-bold text-white transition-colors hover:border-white/35 hover:bg-[#192231]"
                   >
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => abrirReproductor(ev)}
-                        aria-label={`Ver señales de ${titulo}`}
-                        className="block w-full cursor-pointer text-left"
-                      >
-                        <EventThumbnail evento={ev} />
-                      </button>
-
-                      <div className="px-4 pt-3.5">
-                        <h3 className="line-clamp-2 text-base font-bold leading-snug text-white">
-                          {titulo}
-                        </h3>
-                        <p className="mt-1.5 text-xs text-zinc-400 tabular-nums">
-                          {ev.liga} · {formatearHoraLocal(ev.inicio_utc)} ·{" "}
-                          {provsCompatibles.length} fuentes
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex flex-col gap-2.5 border-t border-white/8 p-4">
-                      <button
-                        type="button"
-                        onClick={() => abrirReproductor(ev)}
-                        className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
-                      >
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        {ev.fuentes?.length
-                          ? `${ev.fuentes.length} señales listas`
-                          : "Ver señales"}
-                      </button>
-
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-zinc-500">
-                        <span>Manual:</span>
-                        {enlacesManuales.map((prov, idx) => (
-                          <span key={prov.id} className="inline-flex items-center gap-2">
-                            <a
-                              href={prov.buildSearchHurl(queryEvento, ev)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-zinc-400 transition-colors hover:text-white hover:underline"
-                            >
-                              {prov.nombre}
-                            </a>
-                            {idx < enlacesManuales.length - 1 && (
-                              <span aria-hidden="true" className="text-zinc-700">
-                                ·
-                              </span>
-                            )}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+                    Mostrar más eventos ({eventosFiltrados.length - limiteEventosVisibles} restantes)
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
 
@@ -1048,8 +1257,9 @@ export default function App() {
                 <button
                   key={canal.id}
                   type="button"
+                  data-focusable="true"
                   onClick={() => abrirCanalTv24(canal)}
-                  className="group flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#10151E] p-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#141B27]"
+                  className="bm-channel-card group flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#10151E] p-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#141B27]"
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-bold text-white group-hover:text-emerald-400">
@@ -1125,13 +1335,29 @@ export default function App() {
         </div>
       </footer>
 
-      <StreamModal
-        evento={eventoModal}
-        fuentes={fuentesModal}
-        cargando={extrayendoFuentes}
-        onClose={() => setEventoModal(null)}
-        onRetry={abrirReproductor}
-      />
+      {eventoModal && (
+        <Suspense
+          fallback={
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/85"
+              role="dialog"
+              aria-modal="true"
+            >
+              <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
+            </div>
+          }
+        >
+          <StreamModal
+            evento={eventoModal}
+            fuentes={fuentesModal}
+            cargando={extrayendoFuentes}
+            rejectedHosts={rejectedHosts}
+            onRejectedHost={registrarHostRechazado}
+            onClose={cerrarReproductor}
+            onRetry={abrirReproductor}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
