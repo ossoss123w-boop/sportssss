@@ -14,10 +14,10 @@ const provider = {
     "Cricket",
     "Golf",
   ],
-  origen: "http://www.fawanews.sc",
+  origen: "https://www.fawanews.sc",
   idiomaDefault: "EN",
   buildSearchHurl() {
-    return "http://www.fawanews.sc/";
+    return "https://www.fawanews.sc/";
   },
   async buscar(evento, options = {}) {
     return resolverFuente(evento, this, [this.origen], options);

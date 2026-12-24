@@ -247,19 +247,29 @@ export function extractEmbedSourcesFromHtml(
     });
   };
 
-  const m3u8Regex = /["'](https?:\/\/[^"'\s<>]+\.m3u8(?:\?[^"'\s<>]*)?)["']/gi;
+  // Decode escaped URLs (e.g. https:\/\/cdn.example.com\/live\/stream.m3u8)
+  const normalizedHtml = html.replace(/\\\//g, "/");
+
+  const m3u8Regex = /["'`](https?:\/\/[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
   let match;
-  while ((match = m3u8Regex.exec(html)) !== null) {
+  while ((match = m3u8Regex.exec(normalizedHtml)) !== null) {
     pushCandidate(match[1], "m3u8", "hls");
   }
 
-  const videoFileRegex = /["'](https?:\/\/[^"'\s<>]+\.(?:mp4|webm)(?:\?[^"'\s<>]*)?)["']/gi;
-  while ((match = videoFileRegex.exec(html)) !== null) {
+  // Player config literals (file/source/hls/streamUrl/manifestUrl) including relative .m3u8 paths
+  const configMediaRegex =
+    /(?:file|source|src|hls|hlsUrl|streamUrl|manifestUrl|playlist|url)\s*[:=]\s*["'`]((?:https?:\/\/|\/)[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
+  while ((match = configMediaRegex.exec(normalizedHtml)) !== null) {
+    pushCandidate(match[1], "player config m3u8", "hls");
+  }
+
+  const videoFileRegex = /["'`](https?:\/\/[^"'`\s<>]+\.(?:mp4|webm)(?:\?[^"'`\s<>]*)?)["'`]/gi;
+  while ((match = videoFileRegex.exec(normalizedHtml)) !== null) {
     pushCandidate(match[1], "html5", "html5");
   }
 
-  // Decode literal atob('...') and variable-assigned Base64 URLs (including relative /playstream.php paths)
-  const atobRegex = /atob\(\s*["']([A-Za-z0-9+/=]{8,})["']\s*\)/gi;
+  // Decode literal atob('...') / window.atob('...') and variable-assigned Base64 URLs
+  const atobRegex = /(?:window\.)?atob\(\s*["']([A-Za-z0-9+/=]{8,})["']\s*\)/gi;
   while ((match = atobRegex.exec(html)) !== null) {
     try {
       const decoded = atob(match[1]).trim();

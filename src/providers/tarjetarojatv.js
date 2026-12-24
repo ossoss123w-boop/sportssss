@@ -7,7 +7,8 @@ import {
 } from "./_extractor.js";
 import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
-const TARJETA_API = "https://www.tarjetarojatv.uk/agendarojatx.json";
+const TARJETA_API = "https://www.tarjetarojatv.center/agendarojatx.json";
+const TARJETA_API_FALLBACK = "https://www.tarjetarojatv.uk/agendarojatx.json";
 
 function decodeTarjetaEmbed(embedIframe = "") {
   const m = String(embedIframe).match(/[?&]r=([^&]+)/);
@@ -26,15 +27,18 @@ const provider = {
   id: "tarjetarojatv",
   nombre: "Tarjeta Roja HD (ES)",
   deportes: ["Futbol", "Baloncesto", "Tenis", "Motor", "MMA"],
-  origen: "https://www.tarjetarojatv.uk",
+  origen: "https://www.tarjetarojatv.center",
   idiomaDefault: "ES",
   buildSearchHurl() {
-    return "https://www.tarjetarojatv.uk/";
+    return "https://www.tarjetarojatv.center/";
   },
   async buscar(evento, options = {}) {
     const { signal = null, onRejectedHost = null } = options;
     try {
-      const resp = await fetchWithTimeout(buildProxyUrl(TARJETA_API, this.origen), {}, 3500, signal);
+      let resp = await fetchWithTimeout(buildProxyUrl(TARJETA_API, this.origen), {}, 3500, signal);
+      if (!resp.ok && !signal?.aborted) {
+        resp = await fetchWithTimeout(buildProxyUrl(TARJETA_API_FALLBACK, "https://www.tarjetarojatv.uk"), {}, 3000, signal);
+      }
       if (resp.status === 403) {
         const blocked = await inspectProxyForbidden(resp, TARJETA_API, "proxy");
         if (blocked?.rejectedHost) onRejectedHost?.(blocked);
@@ -97,7 +101,12 @@ const provider = {
     return resolverFuente(
       evento,
       this,
-      ["https://www.tarjetarojatv.uk/", "https://tarjetaroja.info/", "https://www.tarjetarojatv.gold/"],
+      [
+        "https://www.tarjetarojatv.center/",
+        "https://www.tarjetarojatv.uk/",
+        "https://tarjetaroja.info/",
+        "https://www.tarjetarojatv.gold/",
+      ],
       options
     );
   },

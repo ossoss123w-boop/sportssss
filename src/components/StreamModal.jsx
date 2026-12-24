@@ -32,6 +32,12 @@ function normalizarHlsRelativa(url, fullMode = false) {
   return base;
 }
 
+function buildHlsProxyUrl(rawStreamUrl, referer = "") {
+  if (!rawStreamUrl || !/^https?:\/\//i.test(rawStreamUrl)) return "";
+  const refParam = referer ? `&ref=${encodeURIComponent(referer)}` : "";
+  return `/api/hls?url=${encodeURIComponent(rawStreamUrl)}${refParam}`;
+}
+
 function buildSafeProxyEmbedUrl(fuente) {
   const raw = fuente?.rawUrl || fuente?.url || "";
   if (!/^https?:\/\//i.test(raw)) return null;
@@ -90,6 +96,8 @@ export default function StreamModal({
   const [nivelesCalidad, setNivelesCalidad] = useState([]);
   const [nivelCalidad, setNivelCalidad] = useState(-1);
   const [modoEmbedOverride, setModoEmbedOverride] = useState(null);
+  const [promotedHls, setPromotedHls] = useState(null);
+  const [demotedPromotedKeys, setDemotedPromotedKeys] = useState(() => new Set());
   const [iframeReloadKey, setIframeReloadKey] = useState(0);
   const [resolucionEnVivo, setResolucionEnVivo] = useState("");
 
@@ -164,6 +172,8 @@ export default function StreamModal({
     setNivelesCalidad([]);
     setNivelCalidad(-1);
     setModoEmbedOverride(null);
+    setPromotedHls(null);
+    setDemotedPromotedKeys(new Set());
     setResolucionEnVivo("");
     limpiarWatchdog();
     limpiarIframeTimer();
@@ -197,6 +207,7 @@ export default function StreamModal({
     setAutoSkipAviso("");
     setReproduciendoConfirmado(false);
     setFallidos(new Set());
+    setPromotedHls(null);
   }, [idiomaActivo]);
 
   useEffect(() => {
@@ -205,7 +216,35 @@ export default function StreamModal({
     }
   }, [fuentesFiltradas.length, indiceActivo]);
 
-  const fuenteActiva = fuentesFiltradas[indiceActivo] || null;
+  const fuenteBase = fuentesFiltradas[indiceActivo] || null;
+  const fuenteBaseUrl = fuenteBase?.url || "";
+  const activePromoted =
+    promotedHls &&
+    fuenteBase &&
+    promotedHls.forKey === fuenteBaseUrl &&
+    !demotedPromotedKeys.has(`${fuenteBaseUrl}::${promotedHls.streamUrl}`)
+      ? promotedHls
+      : null;
+
+  const fuenteActiva = useMemo(() => {
+    if (!fuenteBase) return null;
+    if (!activePromoted) return fuenteBase;
+    const hlsUrl = buildHlsProxyUrl(
+      activePromoted.streamUrl,
+      activePromoted.referer || fuenteBase.referer || fuenteBase.rawUrl || ""
+    );
+    if (!hlsUrl) return fuenteBase;
+    return {
+      ...fuenteBase,
+      tipo: "hls",
+      url: hlsUrl,
+      rawUrl: activePromoted.streamUrl,
+      referer: activePromoted.referer || fuenteBase.referer,
+      verificado: true,
+      promotedFromTunnel: true,
+    };
+  }, [activePromoted, fuenteBase]);
+
   const esReproductorHtml5 =
     fuenteActiva &&
     (fuenteActiva.tipo === "hls" || fuenteActiva.tipo === "html5");
@@ -214,6 +253,20 @@ export default function StreamModal({
     (razon) => {
       limpiarWatchdog();
       if (!fuenteActiva) return;
+
+      // Si el flujo fue promovido desde Túnel Proxy Pro y falla, regresar suavemente al túnel sin saltar de servidor
+      if (fuenteActiva.promotedFromTunnel && fuenteBase) {
+        const demoteKey = `${fuenteBase.url || ""}::${fuenteActiva.rawUrl || ""}`;
+        setDemotedPromotedKeys((prev) => {
+          const next = new Set(prev);
+          next.add(demoteKey);
+          return next;
+        });
+        setPromotedHls(null);
+        setHlsError("");
+        setAutoSkipAviso(`${razon} — usando reproductor del túnel limpio...`);
+        return;
+      }
 
       setFallidos((prev) => {
         const nextSet = new Set(prev);
@@ -242,7 +295,7 @@ export default function StreamModal({
         return nextSet;
       });
     },
-    [fuenteActiva, fuentesFiltradas, indiceActivo, limpiarWatchdog]
+    [fuenteActiva, fuenteBase, fuentesFiltradas, indiceActivo, limpiarWatchdog]
   );
 
   useEffect(() => {
@@ -496,13 +549,13 @@ export default function StreamModal({
   // Resetear ?full=1 al cambiar de servidor o evento (siempre modo económico por defecto)
   useEffect(() => {
     setHlsFullMode(false);
-  }, [fuenteActiva?.url, evento?.id]);
+  }, [fuenteBaseUrl, evento?.id]);
 
-  const fuenteUrlKey = fuenteActiva?.url || "";
-  const fuenteRawKey = fuenteActiva?.rawUrl || "";
-  const fuenteRefererKey = fuenteActiva?.referer || "";
-  const fuenteTipoKey = fuenteActiva?.tipo || "";
-  const fuenteProvKey = fuenteActiva?.proveedorId || "";
+  const fuenteUrlKey = fuenteBase?.url || "";
+  const fuenteRawKey = fuenteBase?.rawUrl || "";
+  const fuenteRefererKey = fuenteBase?.referer || "";
+  const fuenteTipoKey = fuenteBase?.tipo || "";
+  const fuenteProvKey = fuenteBase?.proveedorId || "";
 
   const isDaddyLikeEmbed =
     fuenteProvKey === "daddylive" ||
@@ -519,8 +572,7 @@ export default function StreamModal({
     [fuenteUrlKey]
   );
 
-  // Timer de 5 s para embeds iframe (distinto del error HLS) y escucha de 403 por postMessage
-  // (1 sola petición total al Worker: sin HEAD ni doble GET).
+  // Timer de 5 s para embeds iframe y escucha de postMessage (403 ALLOWED_HOSTS + bm:hls-discovered)
   useEffect(() => {
     limpiarIframeTimer();
     setIframeAviso("");
@@ -562,7 +614,31 @@ export default function StreamModal({
       if (!originOk) return;
       if (iframeRef.current && ev.source !== iframeRef.current.contentWindow) return;
       const data = ev.data;
-      if (!data || data.type !== "bm:proxy-blocked") return;
+      if (!data || typeof data !== "object") return;
+
+      if (data.type === "bm:hls-discovered") {
+        const discoveredUrl = String(data.streamUrl || "").trim();
+        if (
+          /^https?:\/\//i.test(discoveredUrl) &&
+          /\.m3u8(?:$|\?|#)/i.test(discoveredUrl) &&
+          !demotedPromotedKeys.has(`${fuenteUrlKey}::${discoveredUrl}`)
+        ) {
+          setPromotedHls({
+            forKey: fuenteUrlKey,
+            streamUrl: discoveredUrl,
+            referer:
+              typeof data.referer === "string" && /^https?:\/\//i.test(data.referer)
+                ? data.referer
+                : fuenteRefererKey || fuenteRawKey || fuenteUrlKey,
+          });
+          setAutoSkipAviso("Flujo directo detectado — reproduciendo en HTML5 propio sin anuncios.");
+          limpiarIframeTimer();
+          setIframeAviso("");
+        }
+        return;
+      }
+
+      if (data.type !== "bm:proxy-blocked") return;
       const rejectedHost = String(data.rejectedHost || "").trim();
       const message = String(data.error || "Host bloqueado por ALLOWED_HOSTS (403)");
       if (rejectedHost) {
@@ -600,6 +676,7 @@ export default function StreamModal({
     fuenteTipoKey,
     esReproductorHtml5,
     modoEmbed,
+    demotedPromotedKeys,
     limpiarIframeTimer,
     onRejectedHost,
   ]);
@@ -1034,7 +1111,9 @@ export default function StreamModal({
                     }`}
                   >
                     {esReproductorHtml5
-                      ? fuenteActiva.verificado
+                      ? fuenteActiva.promotedFromTunnel
+                        ? "HTML5 · Túnel Directo"
+                        : fuenteActiva.verificado
                         ? "HTML5 Verificado"
                         : "HTML5 / HLS"
                       : "Embed exacto"}

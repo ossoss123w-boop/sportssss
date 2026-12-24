@@ -15,7 +15,7 @@ export const EMBED_FRAME_HEADERS = {
 };
 
 const AD_SCRIPT_PATTERN =
-  /(aclib|runPop|runAutoTag|llvpn\.com|justestslacked|wpnxiswpuyrfn|popads|exoclick|juicyads|waust\.at|disable-devtool|cogwayskerb|histats\.com)/i;
+  /(aclib|runPop|runAutoTag|llvpn\.com|justestslacked|wpnxiswpuyrfn|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|waust\.at|disable-devtool|cogwayskerb|histats\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
 
 function buildUpstreamHeaders(targetUrl, referer, extraContentType = "") {
   const u = new URL(targetUrl);
@@ -75,11 +75,87 @@ function buildRuntimeProxyShim(effectiveUrl, proxyOrigin, referer) {
   return `<script data-bymontana-proxy="1">(function(){
 var UPSTREAM_URL=${safeUrl};
 var UPSTREAM_ORIGIN=(function(){try{return new URL(UPSTREAM_URL).origin}catch(e){return""}})();
-var PROXY_ORIGIN=${safeProxyOrigin}||location.origin;
+var PROXY_ORIGIN=${safeProxyOrigin}||(typeof window!=="undefined"?window.location.origin:"");
 var UPSTREAM_REF=${safeRef};
-var BYPASS_HOSTS=/(challenges\\.cloudflare\\.com|fonts\\.googleapis\\.com|fonts\\.gstatic\\.com|cdn\\.jsdelivr\\.net|unpkg\\.com)/i;
+var BYPASS_HOSTS=/(?:challenges\\.cloudflare\\.com|fonts\\.googleapis\\.com|fonts\\.gstatic\\.com|cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com)/i;
+var PLAYLIST_RE=/\\.m3u8(?:$|\\?|#)/i;
+var AD_URL_RE=/(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\\.com|magsrv\\.com|onclickalgo\\.com|popunder\\.net|tsyndicate\\.com|trafficjunky\\.net|trafficstars\\.com|ero-advertising|popmyads|bidgear|adnxs\\.com|wyylde|top-vpn|capitalhospitals\\.org|imasdk\\.googleapis\\.com|pubads\\.g\\.doubleclick|betteradsystem|a-ads\\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\\.ai|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|taboola\\.com|outbrain\\.com)/i;
+var POP_FN_RE=/(?:window\\.open|_blank|popunder|runPop|aclib|popads|exoclick|top\\.location|parent\\.location|clickCount|click_count|popCount|adCount|openTab|newTab)/i;
+var discoveredHls={};
+function notifyHlsDiscovered(absUrl){
+  try{
+    if(!absUrl||typeof absUrl!=="string")return;
+    if(!/^https?:\\/\\//i.test(absUrl)||!PLAYLIST_RE.test(absUrl)||AD_URL_RE.test(absUrl))return;
+    if(discoveredHls[absUrl])return;
+    discoveredHls[absUrl]=true;
+    if(window.parent&&window.parent!==window){
+      var tgtOrigin=PROXY_ORIGIN||(typeof window!=="undefined"?window.location.origin:"");
+      if(tgtOrigin){
+        window.parent.postMessage({type:"bm:hls-discovered",streamUrl:absUrl,referer:UPSTREAM_URL||UPSTREAM_REF},tgtOrigin);
+      }
+    }
+  }catch(e){}
+}
 
-try{window.open=function(){return null};}catch(e){}
+try{
+  var noopOpen=function(){return null;};
+  Object.defineProperty(window,"open",{value:noopOpen,writable:false,configurable:true});
+}catch(e){try{window.open=function(){return null;};}catch(e2){}}
+try{
+  if(typeof HTMLAnchorElement!=="undefined"&&HTMLAnchorElement.prototype&&HTMLAnchorElement.prototype.click){
+    var origAnchorClick=HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click=function(){
+      try{
+        var href=this.getAttribute("href")||"";
+        var tgt=(this.getAttribute("target")||"").toLowerCase();
+        if(AD_URL_RE.test(href)||tgt==="_blank"||tgt==="_new"||/^javascript:/i.test(href))return undefined;
+      }catch(e){}
+      return origAnchorClick.apply(this,arguments);
+    };
+  }
+}catch(e){}
+
+var origAdd=EventTarget.prototype.addEventListener;
+var origRemove=EventTarget.prototype.removeEventListener;
+var wrappedMap=typeof WeakMap!=="undefined"?new WeakMap():null;
+var GUARD_EV_RE=/^(?:click|mousedown|mouseup|pointerdown|pointerup|touchstart|auxclick)$/i;
+function isRootEventTarget(t){return t===document||t===window||t===document.documentElement||t===document.body;}
+function shouldBlockListener(target,type,listener){
+  if(!isRootEventTarget(target)||typeof type!=="string"||!GUARD_EV_RE.test(type)||!listener)return false;
+  try{
+    var src=typeof listener==="function"?Function.prototype.toString.call(listener):"";
+    if(src&&src.length<6144&&POP_FN_RE.test(src))return true;
+  }catch(e){}
+  return false;
+}
+EventTarget.prototype.addEventListener=function(type,listener,options){
+  if(shouldBlockListener(this,type,listener))return undefined;
+  if(isRootEventTarget(this)&&typeof type==="string"&&GUARD_EV_RE.test(type)&&typeof listener==="function"&&wrappedMap){
+    var wrapped=wrappedMap.get(listener);
+    if(!wrapped){
+      wrapped=function(ev){
+        var node=ev&&ev.target;
+        while(node&&node!==document&&node.nodeType===1){
+          if(node.tagName==="A"&&AD_URL_RE.test(node.getAttribute("href")||"")){
+            ev.preventDefault();ev.stopImmediatePropagation();return;
+          }
+          node=node.parentElement;
+        }
+        return listener.call(this,ev);
+      };
+      wrappedMap.set(listener,wrapped);
+    }
+    return origAdd.call(this,type,wrapped,options);
+  }
+  return origAdd.call(this,type,listener,options);
+};
+EventTarget.prototype.removeEventListener=function(type,listener,options){
+  if(wrappedMap&&typeof listener==="function"){
+    var w=wrappedMap.get(listener);
+    if(w)return origRemove.call(this,type,w,options);
+  }
+  return origRemove.call(this,type,listener,options);
+};
 
 function toUpstreamAbs(raw){
   if(!raw||typeof raw!=="string")return null;
@@ -87,8 +163,8 @@ function toUpstreamAbs(raw){
   if(!s||/^(data:|blob:|javascript:|mailto:|about:|#)/i.test(s))return null;
   if(s.indexOf("/api/proxy")!==-1||s.indexOf("/api/hls")!==-1)return null;
   try{
-    if(s.indexOf(location.origin)===0){
-      var relPath=s.slice(location.origin.length)||"/";
+    if(PROXY_ORIGIN&&s.indexOf(PROXY_ORIGIN)===0){
+      var relPath=s.slice(PROXY_ORIGIN.length)||"/";
       return new URL(relPath,UPSTREAM_ORIGIN||UPSTREAM_URL).toString();
     }
     return new URL(s,UPSTREAM_URL).toString();
@@ -101,8 +177,10 @@ function wrapProxy(raw,isIframe){
   try{
     var u=new URL(abs);
     if(BYPASS_HOSTS.test(u.hostname))return abs;
+    if(AD_URL_RE.test(abs))return "about:blank";
   }catch(e){}
-  var isM3u8=/\\.m3u8(\\?|$)/i.test(abs);
+  var isM3u8=PLAYLIST_RE.test(abs);
+  if(isM3u8)notifyHlsDiscovered(abs);
   var endpoint=isM3u8?"/api/hls":"/api/proxy";
   var out=PROXY_ORIGIN+endpoint+"?url="+encodeURIComponent(abs)+"&ref="+encodeURIComponent(UPSTREAM_URL||UPSTREAM_REF);
   if(isIframe&&!isM3u8)out+="&embed=1";
@@ -114,10 +192,13 @@ if(window.fetch){
   window.fetch=function(input,init){
     try{
       if(typeof input==="string"){
-        return origFetch(wrapProxy(input,false),init);
+        var p=wrapProxy(input,false);
+        if(p==="about:blank")return Promise.resolve(new Response("",{status:204}));
+        return origFetch(p,init);
       }
       if(input&&typeof input.url==="string"){
         var proxied=wrapProxy(input.url,false);
+        if(proxied==="about:blank")return Promise.resolve(new Response("",{status:204}));
         if(proxied!==input.url){
           var req=new Request(proxied,input);
           return origFetch(req,init);
@@ -133,7 +214,8 @@ if(window.XMLHttpRequest){
   XMLHttpRequest.prototype.open=function(method,url){
     try{
       if(typeof url==="string"){
-        arguments[1]=wrapProxy(url,false);
+        var p=wrapProxy(url,false);
+        arguments[1]=p==="about:blank"?"data:text/plain,":p;
       }
     }catch(e){}
     return origOpen.apply(this,arguments);
@@ -145,6 +227,7 @@ Element.prototype.setAttribute=function(name,value){
   try{
     var n=String(name).toLowerCase();
     var tag=this.tagName;
+    if(n==="target"&&(tag==="A"||tag==="FORM"))return;
     if(n==="src"&&typeof value==="string"&&(tag==="SCRIPT"||tag==="IFRAME"||tag==="SOURCE"||tag==="VIDEO"||tag==="IMG")){
       value=wrapProxy(value,tag==="IFRAME");
     }else if(n==="href"&&typeof value==="string"&&tag==="LINK"){
@@ -169,9 +252,132 @@ function hookSrcProp(Ctor,isIframe){
     }
   }catch(e){}
 }
-hookSrcProp(HTMLScriptElement,false);
-hookSrcProp(HTMLIFrameElement,true);
-hookSrcProp(HTMLSourceElement,false);
+if(typeof HTMLScriptElement!=="undefined")hookSrcProp(HTMLScriptElement,false);
+if(typeof HTMLIFrameElement!=="undefined")hookSrcProp(HTMLIFrameElement,true);
+if(typeof HTMLSourceElement!=="undefined")hookSrcProp(HTMLSourceElement,false);
+if(typeof HTMLVideoElement!=="undefined")hookSrcProp(HTMLVideoElement,false);
+
+try{
+  if(navigator&&typeof navigator.sendBeacon==="function"){
+    var origBeacon=navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon=function(url,data){
+      if(typeof url==="string"&&AD_URL_RE.test(url))return true;
+      return origBeacon(url,data);
+    };
+  }
+}catch(e){}
+try{window.alert=function(){};window.confirm=function(){return false;};window.prompt=function(){return null;};}catch(e){}
+try{
+  var shieldStyle=document.createElement("style");
+  shieldStyle.setAttribute("data-bm-shield","1");
+  shieldStyle.textContent='ins.adsbygoogle,[data-ad],[data-ad-slot],[data-adzone],[class*="skip-ad" i],[class*="skipad" i],[id*="skip-ad" i],[id*="skipad" i],[class*="preroll" i],[class*="vast-" i],[class*="ad-overlay" i],[class*="popunder" i],.jw-ads,.vjs-ad-overlay,iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="imasdk"],iframe[src*="exoclick"],iframe[src*="popads"],iframe[src*="adsterra"],iframe[src*="propellerads"],iframe[src*="hilltopads"],iframe[src*="clickadu"],iframe[src*="monetag"],iframe[src*="realsrv"],iframe[src*="trafficjunky"],iframe[src*="admaven"],a[href*="wyylde"],a[href*="exoclick"],a[href*="popads"],a[href*="adsterra"],a[href*="top-vpn"]{display:none!important;pointer-events:none!important;visibility:hidden!important;opacity:0!important;}';
+  (document.head||document.documentElement).appendChild(shieldStyle);
+}catch(e){}
+
+var FAKE_AD_TEXT_RE=/(?:wyylde|popunder|skip\\s*ad|close\\s*ad|saltar\\s*anuncio|cerrar\\s*anuncio|confirme para continuar|confirmar para continuar|allow notifications|permitir notificaciones|click to continue|haz clic para continuar)/i;
+var PLAYER_CTL_SEL='video,iframe,input,select,[class*="control"],[class*="play"],[class*="jw-"],[class*="vjs-"],[class*="plyr"],[aria-label*="play" i],[aria-label*="volume" i],[aria-label*="mute" i],[aria-label*="fullscreen" i]';
+function isProtectedPlayerEl(el){
+  try{
+    if(!el||el.nodeType!==1)return true;
+    var tag=el.tagName;
+    if(tag==="HTML"||tag==="BODY"||tag==="HEAD"||tag==="VIDEO"||tag==="IFRAME"||tag==="SCRIPT"||tag==="STYLE")return true;
+    if(el.querySelector&&el.querySelector(PLAYER_CTL_SEL))return true;
+    return false;
+  }catch(e){return true;}
+}
+function isTransparentClickCover(el,st){
+  try{
+    if(st.position!=="fixed"&&st.position!=="absolute")return false;
+    var vw=window.innerWidth||1280,vh=window.innerHeight||720;
+    var r=el.getBoundingClientRect();
+    if(r.width*r.height<vw*vh*0.25)return false;
+    var z=parseInt(st.zIndex,10)||0;
+    var op=parseFloat(st.opacity),bg=st.backgroundColor||"";
+    return (op<=0.08||bg==="transparent"||bg==="rgba(0, 0, 0, 0)")&&z>=1&&!(el.querySelector&&el.querySelector("video,iframe"));
+  }catch(e){return false;}
+}
+function isFloatingImageBanner(el,st){
+  try{
+    if(st.position!=="fixed"&&st.position!=="absolute")return false;
+    if(isProtectedPlayerEl(el))return false;
+    if(el.tagName==="IMG"||Boolean(el.querySelector&&el.querySelector("img"))){
+      var r=el.getBoundingClientRect();
+      return r.width>=40&&r.height>=40;
+    }
+    return false;
+  }catch(e){return false;}
+}
+function findVideoAtPoint(x,y){
+  try{
+    if(document.elementsFromPoint&&typeof x==="number"&&typeof y==="number"){
+      var stack=document.elementsFromPoint(x,y);
+      for(var i=0;i<stack.length;i++){if(stack[i]&&stack[i].tagName==="VIDEO")return stack[i];}
+    }
+    return document.querySelector("video");
+  }catch(e){return null;}
+}
+if(origAdd){
+  var captureFirstClick=function(ev){
+    try{
+      var node=ev&&ev.target,removedLayer=false;
+      while(node&&node!==document&&node.nodeType===1){
+        if(node.tagName==="A"){
+          var href=node.getAttribute("href")||"",tgt=(node.getAttribute("target")||"").toLowerCase();
+          if(AD_URL_RE.test(href)||/^javascript:/i.test(href)){
+            ev.preventDefault();ev.stopImmediatePropagation();
+            if(!isProtectedPlayerEl(node))node.remove();
+            removedLayer=true;break;
+          }
+          if(tgt==="_blank"||tgt==="_new"||tgt==="_top"||tgt==="_parent")node.removeAttribute("target");
+        }
+        if(!isProtectedPlayerEl(node)){
+          var st=window.getComputedStyle?window.getComputedStyle(node):null;
+          var txt=(node.textContent||"").trim().slice(0,120);
+          var isAdClose=(txt==="×"||txt==="X"||FAKE_AD_TEXT_RE.test(txt))&&node.parentElement&&!isProtectedPlayerEl(node.parentElement)&&(isFloatingImageBanner(node.parentElement,window.getComputedStyle(node.parentElement))||FAKE_AD_TEXT_RE.test(txt));
+          if(isAdClose){
+            ev.preventDefault();ev.stopImmediatePropagation();(node.parentElement||node).remove();removedLayer=true;break;
+          }
+          if(st&&(isTransparentClickCover(node,st)||isFloatingImageBanner(node,st))){
+            ev.preventDefault();ev.stopImmediatePropagation();node.remove();removedLayer=true;break;
+          }
+        }
+        node=node.parentElement;
+      }
+      if(removedLayer&&ev.type==="click"){
+        var vid=findVideoAtPoint(ev.clientX,ev.clientY);
+        if(vid){try{vid.muted=false;if(vid.paused)vid.play().catch(function(){});}catch(e){}}
+      }
+    }catch(e){}
+  };
+  ["pointerdown","mousedown","touchstart","click","auxclick"].forEach(function(evtName){
+    origAdd.call(window,evtName,captureFirstClick,true);
+  });
+}
+function sweepOverlays(){
+  try{
+    var vw=window.innerWidth||1280,vh=window.innerHeight||720,minArea=vw*vh*0.25;
+    var nodes=document.querySelectorAll('a,div,section,aside,button,img');
+    for(var i=0;i<nodes.length&&i<450;i++){
+      var el=nodes[i];
+      if(!el||!el.parentNode||isProtectedPlayerEl(el))continue;
+      var st=window.getComputedStyle?window.getComputedStyle(el):null;
+      if(!st)continue;
+      var text=(el.textContent||"").trim().slice(0,220);
+      if(el.tagName==="BUTTON"&&FAKE_AD_TEXT_RE.test(text)){el.remove();continue;}
+      if(isFloatingImageBanner(el,st)){el.remove();continue;}
+      if(st.position!=="fixed"&&st.position!=="absolute")continue;
+      var z=parseInt(st.zIndex,10)||0,r=el.getBoundingClientRect(),area=r.width*r.height;
+      var href=(el.tagName==="A"?(el.getAttribute("href")||""):"");
+      if((href&&AD_URL_RE.test(href))||(FAKE_AD_TEXT_RE.test(text)&&(area>=minArea||z>=5))||isTransparentClickCover(el,st)||(area>=minArea&&z>=50&&!text&&el.tagName==="A")){
+        el.remove();
+      }
+    }
+  }catch(e){}
+}
+var sweepTimer=null;
+function scheduleSweep(){if(sweepTimer)return;sweepTimer=setTimeout(function(){sweepTimer=null;sweepOverlays();},200);}
+if(document.readyState==="loading"){origAdd.call(document,"DOMContentLoaded",scheduleSweep,{once:true});}else{scheduleSweep();}
+try{if(typeof MutationObserver!=="undefined"){new MutationObserver(scheduleSweep).observe(document.documentElement,{childList:true,subtree:true});}}catch(e){}
 })();</script>`;
 }
 
@@ -187,12 +393,14 @@ export function rewriteEmbedHtml(htmlText, effectiveUrl, proxyOrigin = "", refer
 
   let out = htmlText
     // Strip frame-blocking meta directives
-    .replace(/<meta[^>]+http-equiv\s*=\s*["'](?:X-Frame-Options|Content-Security-Policy)["'][^>]*>/gi, "")
+    .replace(/<meta[^>]+http-equiv\s*=\s*["'](?:X-Frame-Options|Content-Security-Policy|Content-Security-Policy-Report-Only|refresh)["'][^>]*>/gi, "")
     // Strip known popup/ad/anti-devtools script tags
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (block) => {
       if (AD_SCRIPT_PATTERN.test(block)) return "";
       return block;
     })
+    // Strip target="_blank" on anchors/forms
+    .replace(/(<(?:a|form)\b[^>]*?)\s+target\s*=\s*(["'])(?:_blank|_new|_top|_parent)\2/gi, "$1")
     // Neutralize inline top-window frame-busters so proxied embeds don't self-redirect
     .replace(/\bwindow\s*={2,3}\s*window\.top\b/gi, "false")
     .replace(/\bwindow\.top\s*!={1,2}\s*window\.self\b/gi, "false")
@@ -213,6 +421,7 @@ export function rewriteEmbedHtml(htmlText, effectiveUrl, proxyOrigin = "", refer
     try {
       const abs = new URL(val, baseUrlObj).toString();
       if (/challenges\.cloudflare\.com/i.test(abs)) return abs;
+      if (AD_SCRIPT_PATTERN.test(abs)) return "about:blank";
       const isM3u8 = /\.m3u8(\?|$)/i.test(abs);
       const endpoint = isM3u8 ? "/api/hls" : "/api/proxy";
       const ref = encodeURIComponent(effectiveUrl || referer || baseUrlObj.origin);

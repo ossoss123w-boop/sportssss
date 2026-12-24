@@ -116,7 +116,32 @@ const ALLOWED_HOSTS = [
   "yalla4.website",
   "korahd.net",
   "tarjetarojatv.gold",
+  "tarjetarojatv.center",
+  "footunder.online",
+  "tvf90.com",
+  "tv-90.com",
+  "ftlly.com",
+  "streamtp10.com",
+  "streamer.st",
+  "live-cycling-tiz.stream",
   "streameastcoast.com",
+  "sportsframe.me",
+  // CDNs y hosts oficiales de los canales TV 24/7 (src/services/tvChannels.js)
+  "amagi.tv",
+  "dc1644a9jazgj.cloudfront.net",
+  "d3b6q2ou5kp8ke.cloudfront.net",
+  "live-manifest.production-public.tubi.io",
+  "d63fabad.wurl.com",
+  "886bd3fbc782459f8de7555d32d7e9ce.mediatailor.us-west-2.amazonaws.com",
+  "directes-tv-int.3catdirectes.cat",
+  "kwtspta.cdn.mangomolo.com",
+  "kwtsplta.cdn.mangomolo.com",
+  "partneta.cdn.mgmlcdn.com",
+  "imn-live.esite-lab.com",
+  "5c7b683162943.streamlock.net",
+  "shootinggames1.com",
+  "blogssimo.blogspot.com",
+  "dai.google.com",
 ];
 
 /**
@@ -127,7 +152,7 @@ const HEALTH_TARGETS = [
   // APIs JSON / Endpoints directos
   { id: "ppv-st", healthUrl: "https://api.ppv.st/api/streams" },
   { id: "pelota-libre", healthUrl: "https://api.wqxag.com/diaries.json" },
-  { id: "tarjetarojatv", healthUrl: "https://www.tarjetarojatv.uk/agendarojatx.json" },
+  { id: "tarjetarojatv", healthUrl: "https://www.tarjetarojatv.center/agendarojatx.json" },
 
   // Adaptadores en Español
   { id: "futbol-libre", healthUrl: "https://futbollibrehoy.org/" },
@@ -178,7 +203,7 @@ const BYPASS_CDN_HOSTS = new Set([
 
 // Dominios de publicidad/popunder/rastreo para filtrar por URL corta (sin regex globales)
 const AD_SCRIPT_URL_RE =
-  /(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|adnxs\.com|wyylde|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
+  /(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
 
 // Tokens breves para neutralizar scripts inline de popunders en HTMLRewriter
 const AD_INLINE_TOKEN_RE =
@@ -232,7 +257,15 @@ const TRACKING_PARAMS = new Set([
 
 const INLINE_OPACITY_ZERO_RE = /(?:^|;)\s*opacity\s*:\s*0(?:\.0+)?\s*(?:;|!|$)/i;
 const SAFE_CLICKJACK_TAGS = new Set(["a", "div", "span", "section", "aside", "ins"]);
-const ROOT_INLINE_EVENTS = ["onclick", "onmousedown", "onmouseup", "ontouchstart", "onauxclick"];
+const ROOT_INLINE_EVENTS = [
+  "onclick",
+  "onmousedown",
+  "onmouseup",
+  "onpointerdown",
+  "onpointerup",
+  "ontouchstart",
+  "onauxclick",
+];
 
 const TOKEN_QUERY_PARAMS_RE =
   /(?:^|[?&])(?:token|sig|signature|exp|expires|hdnts|wmsAuthSign|Policy|Key-Pair-Id|hash|auth|md5)=/i;
@@ -822,29 +855,62 @@ var PROXY_SEGMENTS=${safeProxySegments};
 var SEGMENT_RE=/\\.(?:ts|m4s|aac|mp4|cmfv|cmfa)(?:$|\\?|#)/i;
 var PLAYLIST_RE=/\\.m3u8(?:$|\\?|#)/i;
 var BYPASS_RE=/(?:challenges\\.cloudflare\\.com|fonts\\.googleapis\\.com|fonts\\.gstatic\\.com|cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com)/i;
-var AD_URL_RE=/(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\\.com|magsrv\\.com|onclickalgo\\.com|popunder\\.net|tsyndicate\\.com|trafficjunky\\.net|adnxs\\.com|wyylde|imasdk\\.googleapis\\.com|pubads\\.g\\.doubleclick|betteradsystem|a-ads\\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\\.ai|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|taboola\\.com|outbrain\\.com)/i;
-var POP_FN_RE=/(?:window\\.open|_blank|popunder|runPop|aclib|popads|exoclick|top\\.location|parent\\.location)/i;
+var AD_URL_RE=/(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\\.com|magsrv\\.com|onclickalgo\\.com|popunder\\.net|tsyndicate\\.com|trafficjunky\\.net|trafficstars\\.com|ero-advertising|popmyads|bidgear|adnxs\\.com|wyylde|top-vpn|capitalhospitals\\.org|imasdk\\.googleapis\\.com|pubads\\.g\\.doubleclick|betteradsystem|a-ads\\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\\.ai|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|taboola\\.com|outbrain\\.com)/i;
+var POP_FN_RE=/(?:window\\.open|_blank|popunder|runPop|aclib|popads|exoclick|top\\.location|parent\\.location|clickCount|click_count|popCount|adCount|openTab|newTab)/i;
+var discoveredHls={};
+function notifyHlsDiscovered(absUrl){
+  try{
+    if(!absUrl||typeof absUrl!=="string")return;
+    if(!/^https?:\\/\\//i.test(absUrl)||!PLAYLIST_RE.test(absUrl)||AD_URL_RE.test(absUrl))return;
+    if(discoveredHls[absUrl])return;
+    discoveredHls[absUrl]=true;
+    if(window.parent&&window.parent!==window){
+      var tgtOrigin=PROXY_ORIGIN||(typeof window!=="undefined"?window.location.origin:"");
+      if(tgtOrigin){
+        window.parent.postMessage({type:"bm:hls-discovered",streamUrl:absUrl,referer:UPSTREAM_URL||UPSTREAM_REF},tgtOrigin);
+      }
+    }
+  }catch(e){}
+}
 
-// 1) window.open no-op que devuelve null
+// 1) window.open no-op + bloqueo de clics programáticos en <a> publicitarios
 try{
   var noopOpen=function(){return null;};
   Object.defineProperty(window,"open",{value:noopOpen,writable:false,configurable:true});
 }catch(e){try{window.open=function(){return null;};}catch(e2){}}
+try{
+  if(typeof HTMLAnchorElement!=="undefined"&&HTMLAnchorElement.prototype&&HTMLAnchorElement.prototype.click){
+    var origAnchorClick=HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click=function(){
+      try{
+        var href=this.getAttribute("href")||"";
+        var tgt=(this.getAttribute("target")||"").toLowerCase();
+        if(AD_URL_RE.test(href)||tgt==="_blank"||tgt==="_new"||/^javascript:/i.test(href))return undefined;
+      }catch(e){}
+      return origAnchorClick.apply(this,arguments);
+    };
+  }
+}catch(e){}
 
-// 2) Envoltura selectiva de EventTarget.prototype.addEventListener solo para click en document/window
+// 2) Envoltura selectiva de addEventListener para eventos de clic/toque en nodos globales
 var origAdd=EventTarget.prototype.addEventListener;
 var origRemove=EventTarget.prototype.removeEventListener;
 var wrappedMap=typeof WeakMap!=="undefined"?new WeakMap():null;
 var guardActive=true;
+var GUARD_EV_RE=/^(?:click|mousedown|mouseup|pointerdown|pointerup|touchstart|auxclick)$/i;
+
+function isRootEventTarget(target){
+  return target===document||target===window||target===document.documentElement||target===document.body;
+}
 
 function shouldBlockListener(target,type,listener){
   if(!guardActive)return false;
-  if(target!==document&&target!==window)return false;
-  if(typeof type!=="string"||type.toLowerCase()!=="click")return false;
+  if(!isRootEventTarget(target))return false;
+  if(typeof type!=="string"||!GUARD_EV_RE.test(type))return false;
   if(!listener)return false;
   try{
     var src=typeof listener==="function"?Function.prototype.toString.call(listener):"";
-    if(src&&src.length<4096&&POP_FN_RE.test(src))return true;
+    if(src&&src.length<6144&&POP_FN_RE.test(src))return true;
   }catch(e){}
   return false;
 }
@@ -853,17 +919,21 @@ EventTarget.prototype.addEventListener=function(type,listener,options){
   if(shouldBlockListener(this,type,listener)){
     return undefined;
   }
-  if(guardActive&&(this===document||this===window)&&typeof type==="string"&&type.toLowerCase()==="click"&&typeof listener==="function"&&wrappedMap){
+  if(guardActive&&isRootEventTarget(this)&&typeof type==="string"&&GUARD_EV_RE.test(type)&&typeof listener==="function"&&wrappedMap){
     var wrapped=wrappedMap.get(listener);
     if(!wrapped){
       wrapped=function(ev){
-        if(ev&&ev.target&&ev.target.tagName==="A"){
-          var href=ev.target.getAttribute("href")||"";
-          if(AD_URL_RE.test(href)){
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            return;
+        var node=ev&&ev.target;
+        while(node&&node!==document&&node.nodeType===1){
+          if(node.tagName==="A"){
+            var href=node.getAttribute("href")||"";
+            if(AD_URL_RE.test(href)){
+              ev.preventDefault();
+              ev.stopImmediatePropagation();
+              return;
+            }
           }
+          node=node.parentElement;
         }
         return listener.call(this,ev);
       };
@@ -889,7 +959,7 @@ window.__bmDetachGuard=function(){
   EventTarget.prototype.removeEventListener=origRemove;
 };
 
-// 3) Reescritura de URLs excluyendo segmentos HLS en modo económico
+// 3) Reescritura de URLs + detección al vuelo de flujos .m3u8
 function toUpstreamAbs(raw){
   if(!raw||typeof raw!=="string")return null;
   var s=raw.trim();
@@ -913,6 +983,9 @@ function wrapProxy(raw,isIframe){
     if(AD_URL_RE.test(abs))return "about:blank";
   }catch(e){}
   var isPlaylist=PLAYLIST_RE.test(abs);
+  if(isPlaylist){
+    notifyHlsDiscovered(abs);
+  }
   // Excluir segmentos (.ts, .m4s, .aac, .mp4, .cmfv, .cmfa) en modo económico
   if(!isPlaylist&&!PROXY_SEGMENTS&&SEGMENT_RE.test(abs)){
     return abs;
@@ -1005,7 +1078,7 @@ try{
   }
 }catch(e){}
 
-// 4) Mini-escudo anti-anuncios, anti-Skip-Ad y anti-capas dentro del documento proxificado
+// 4) Mini-escudo anti-anuncios, anti-Skip-Ad y garantía de primer clic en el vídeo
 try{
   window.alert=function(){};
   window.confirm=function(){return false;};
@@ -1015,37 +1088,11 @@ try{
 try{
   var shieldStyle=document.createElement("style");
   shieldStyle.setAttribute("data-bm-shield","1");
-  shieldStyle.textContent='ins.adsbygoogle,[data-ad],[data-ad-slot],[data-adzone],[class*="skip-ad" i],[class*="skipad" i],[id*="skip-ad" i],[id*="skipad" i],[class*="preroll" i],[class*="vast-" i],[class*="ad-overlay" i],[class*="popunder" i],.jw-ads,.vjs-ad-overlay,iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="imasdk"],iframe[src*="exoclick"],iframe[src*="popads"],iframe[src*="adsterra"],iframe[src*="propellerads"],iframe[src*="hilltopads"],iframe[src*="clickadu"],iframe[src*="monetag"],iframe[src*="realsrv"],iframe[src*="trafficjunky"],iframe[src*="admaven"],a[href*="wyylde"],a[href*="exoclick"],a[href*="popads"],a[href*="adsterra"]{display:none!important;pointer-events:none!important;visibility:hidden!important;opacity:0!important;}';
+  shieldStyle.textContent='ins.adsbygoogle,[data-ad],[data-ad-slot],[data-adzone],[class*="skip-ad" i],[class*="skipad" i],[id*="skip-ad" i],[id*="skipad" i],[class*="preroll" i],[class*="vast-" i],[class*="ad-overlay" i],[class*="popunder" i],.jw-ads,.vjs-ad-overlay,iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="imasdk"],iframe[src*="exoclick"],iframe[src*="popads"],iframe[src*="adsterra"],iframe[src*="propellerads"],iframe[src*="hilltopads"],iframe[src*="clickadu"],iframe[src*="monetag"],iframe[src*="realsrv"],iframe[src*="trafficjunky"],iframe[src*="admaven"],a[href*="wyylde"],a[href*="exoclick"],a[href*="popads"],a[href*="adsterra"],a[href*="top-vpn"]{display:none!important;pointer-events:none!important;visibility:hidden!important;opacity:0!important;}';
   (document.head||document.documentElement).appendChild(shieldStyle);
 }catch(e){}
 
-// Bloqueo en captura de enlaces publicitarios o que intenten abrir pestañas nuevas
-if(origAdd){
-  origAdd.call(document,"click",function(ev){
-    try{
-      var node=ev&&ev.target;
-      while(node&&node!==document&&node.nodeType===1){
-        if(node.tagName==="A"){
-          var href=node.getAttribute("href")||"";
-          var tgt=(node.getAttribute("target")||"").toLowerCase();
-          if(AD_URL_RE.test(href)||/^javascript:/i.test(href)){
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            return;
-          }
-          if(tgt==="_blank"||tgt==="_new"||tgt==="_top"||tgt==="_parent"){
-            node.removeAttribute("target");
-          }
-          break;
-        }
-        node=node.parentElement;
-      }
-    }catch(e){}
-  },true);
-}
-
-// Limpiador DOM en cliente: retira capas/botones de anuncios sin tocar <video> ni controles reales del player
-var FAKE_AD_TEXT_RE=/(?:wyylde|popunder|skip\s*ad|close\s*ad|saltar\s*anuncio|cerrar\s*anuncio|confirme para continuar|confirmar para continuar|allow notifications|permitir notificaciones|click to continue|haz clic para continuar)/i;
+var FAKE_AD_TEXT_RE=/(?:wyylde|popunder|skip\\s*ad|close\\s*ad|saltar\\s*anuncio|cerrar\\s*anuncio|confirme para continuar|confirmar para continuar|allow notifications|permitir notificaciones|click to continue|haz clic para continuar)/i;
 var PLAYER_CTL_SEL='video,iframe,input,select,[class*="control"],[class*="play"],[class*="jw-"],[class*="vjs-"],[class*="plyr"],[aria-label*="play" i],[aria-label*="volume" i],[aria-label*="mute" i],[aria-label*="fullscreen" i]';
 function isProtectedPlayerEl(el){
   try{
@@ -1056,31 +1103,136 @@ function isProtectedPlayerEl(el){
     return false;
   }catch(e){return true;}
 }
+
+function isTransparentClickCover(el,st){
+  try{
+    var pos=st.position;
+    if(pos!=="fixed"&&pos!=="absolute")return false;
+    var vw=window.innerWidth||1280,vh=window.innerHeight||720;
+    var rect=el.getBoundingClientRect();
+    var area=rect.width*rect.height;
+    if(area<vw*vh*0.25)return false;
+    var z=parseInt(st.zIndex,10)||0;
+    var op=parseFloat(st.opacity);
+    var bg=st.backgroundColor||"";
+    var isBlank=op<=0.08||bg==="transparent"||bg==="rgba(0, 0, 0, 0)";
+    return isBlank&&z>=1&&!(el.querySelector&&el.querySelector("video,iframe"));
+  }catch(e){return false;}
+}
+
+function isFloatingImageBanner(el,st){
+  try{
+    var pos=st.position;
+    if(pos!=="fixed"&&pos!=="absolute")return false;
+    if(isProtectedPlayerEl(el))return false;
+    if(el.tagName==="IMG"||Boolean(el.querySelector&&el.querySelector("img"))){
+      var rect=el.getBoundingClientRect();
+      return rect.width>=40&&rect.height>=40;
+    }
+    return false;
+  }catch(e){return false;}
+}
+
+function findVideoAtPoint(x,y){
+  try{
+    if(document.elementsFromPoint&&typeof x==="number"&&typeof y==="number"){
+      var stack=document.elementsFromPoint(x,y);
+      for(var i=0;i<stack.length;i++){
+        if(stack[i]&&stack[i].tagName==="VIDEO")return stack[i];
+      }
+    }
+    return document.querySelector("video");
+  }catch(e){return null;}
+}
+
+// Captura global antes que cualquier script de terceros: destruye capas trampa y garantiza 1er clic válido
+if(origAdd){
+  var captureFirstClick=function(ev){
+    try{
+      var node=ev&&ev.target;
+      var removedLayer=false;
+      while(node&&node!==document&&node.nodeType===1){
+        if(node.tagName==="A"){
+          var href=node.getAttribute("href")||"";
+          var tgt=(node.getAttribute("target")||"").toLowerCase();
+          if(AD_URL_RE.test(href)||/^javascript:/i.test(href)){
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            if(!isProtectedPlayerEl(node))node.remove();
+            removedLayer=true;
+            break;
+          }
+          if(tgt==="_blank"||tgt==="_new"||tgt==="_top"||tgt==="_parent"){
+            node.removeAttribute("target");
+          }
+        }
+        if(!isProtectedPlayerEl(node)){
+          var st=window.getComputedStyle?window.getComputedStyle(node):null;
+          var txt=(node.textContent||"").trim().slice(0,120);
+          var isAdClose=(txt==="×"||txt==="X"||FAKE_AD_TEXT_RE.test(txt))&&node.parentElement&&!isProtectedPlayerEl(node.parentElement)&&(isFloatingImageBanner(node.parentElement,window.getComputedStyle(node.parentElement))||FAKE_AD_TEXT_RE.test(txt));
+          if(isAdClose){
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            (node.parentElement||node).remove();
+            removedLayer=true;
+            break;
+          }
+          if(st&&(isTransparentClickCover(node,st)||isFloatingImageBanner(node,st))){
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            node.remove();
+            removedLayer=true;
+            break;
+          }
+        }
+        node=node.parentElement;
+      }
+      if(removedLayer&&ev.type==="click"){
+        var vid=findVideoAtPoint(ev.clientX,ev.clientY);
+        if(vid){
+          try{
+            vid.muted=false;
+            if(vid.paused)vid.play().catch(function(){});
+          }catch(e){}
+        }
+      }
+    }catch(e){}
+  };
+  ["pointerdown","mousedown","touchstart","click","auxclick"].forEach(function(evtName){
+    origAdd.call(window,evtName,captureFirstClick,true);
+  });
+}
+
+// Limpiador DOM continuo: retira capas/banners flotantes y covers invisibles sin tocar <video> ni controles reales
 function sweepOverlays(){
   try{
     var vw=window.innerWidth||1280;
     var vh=window.innerHeight||720;
-    var minArea=vw*vh*0.35;
-    var nodes=document.querySelectorAll('a,div,section,aside,button');
-    for(var i=0;i<nodes.length&&i<400;i++){
+    var minArea=vw*vh*0.25;
+    var nodes=document.querySelectorAll('a,div,section,aside,button,img');
+    for(var i=0;i<nodes.length&&i<450;i++){
       var el=nodes[i];
-      if(isProtectedPlayerEl(el))continue;
+      if(!el||!el.parentNode||isProtectedPlayerEl(el))continue;
       var st=window.getComputedStyle?window.getComputedStyle(el):null;
       if(!st)continue;
-      var pos=st.position;
       var text=(el.textContent||"").trim().slice(0,220);
       if(el.tagName==="BUTTON"&&FAKE_AD_TEXT_RE.test(text)){
         el.remove();
         continue;
       }
+      if(isFloatingImageBanner(el,st)){
+        el.remove();
+        continue;
+      }
+      var pos=st.position;
       if(pos!=="fixed"&&pos!=="absolute")continue;
       var z=parseInt(st.zIndex,10)||0;
       var rect=el.getBoundingClientRect();
       var area=rect.width*rect.height;
       var href=(el.tagName==="A"?(el.getAttribute("href")||""):"");
       var isAdAnchor=Boolean(href&&AD_URL_RE.test(href));
-      var isSkipOverlay=FAKE_AD_TEXT_RE.test(text)&&(area>=minArea||z>=10);
-      var isInvisibleCover=area>=minArea&&(parseFloat(st.opacity)===0||(z>=50&&!text&&el.tagName==="A"));
+      var isSkipOverlay=FAKE_AD_TEXT_RE.test(text)&&(area>=minArea||z>=5);
+      var isInvisibleCover=isTransparentClickCover(el,st)||(area>=minArea&&(z>=50&&!text&&el.tagName==="A"));
       if(isAdAnchor||isSkipOverlay||isInvisibleCover){
         el.remove();
       }
@@ -1090,7 +1242,7 @@ function sweepOverlays(){
 var sweepTimer=null;
 function scheduleSweep(){
   if(sweepTimer)return;
-  sweepTimer=setTimeout(function(){sweepTimer=null;sweepOverlays();},250);
+  sweepTimer=setTimeout(function(){sweepTimer=null;sweepOverlays();},200);
 }
 if(document.readyState==="loading"){
   origAdd.call(document,"DOMContentLoaded",scheduleSweep,{once:true});

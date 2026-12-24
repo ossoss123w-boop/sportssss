@@ -11,6 +11,7 @@ const provider = {
   },
   async buscar(evento, options = {}) {
     return resolverFuente(evento, this, [
+      "https://imatchtv.site/",
       "https://hdbeinmatch.com/",
       "https://beiinmatch.club/",
     ], options);

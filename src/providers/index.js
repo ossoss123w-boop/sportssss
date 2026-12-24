@@ -121,17 +121,22 @@ function rankCalidad(src) {
 }
 
 function rankProveedor1080(proveedorId = "") {
-  if (proveedorId === "daddylive") return 0;
-  if (proveedorId === "ppv-st") return 1;
+  if (proveedorId === "ppv-st") return 0;
   if (
+    proveedorId === "tarjetarojatv" ||
+    proveedorId === "pelota-libre" ||
+    proveedorId === "futbol-libre" ||
+    proveedorId === "rojadirecta" ||
+    proveedorId === "pirlotv" ||
     proveedorId === "yalla-shoot" ||
     proveedorId === "kooralive" ||
     proveedorId === "kora4live" ||
     proveedorId === "bein-match"
   ) {
-    return 2;
+    return 1;
   }
-  return 3;
+  if (proveedorId === "daddylive") return 4;
+  return 2;
 }
 
 function getProviderScore(rankingMap, providerId) {
