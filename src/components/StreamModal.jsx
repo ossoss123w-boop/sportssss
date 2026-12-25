@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { PROVEEDORES, porDeporte } from "../providers/index.js";
 import { getWorkerOrigin, isLowResourceDevice } from "../utils/network.js";
-import { updateModalHandlers } from "../utils/tv-nav.js";
+import { detectTvUserAgent, updateModalHandlers } from "../utils/tv-nav.js";
 
 const FAILOVER_TIMEOUT_MS = 5000;
 
@@ -120,6 +120,7 @@ export default function StreamModal({
   const iframeTimerRef = useRef(null);
   const osdTimerRef = useRef(null);
   const autoFullscreenDoneRef = useRef(false);
+  const lastMousePosRef = useRef({ x: -1, y: -1 });
 
   const limpiarWatchdog = useCallback(() => {
     if (watchdogRef.current) {
@@ -182,8 +183,17 @@ export default function StreamModal({
       clearTimeout(osdTimerRef.current);
       osdTimerRef.current = null;
     }
-    if (typeof document !== "undefined" && document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
+    if (typeof document !== "undefined") {
+      if (document.pointerLockElement && document.exitPointerLock) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // ignorar
+        }
+      }
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
     }
     liberarRecursosMedia();
     onClose?.();
@@ -197,6 +207,10 @@ export default function StreamModal({
       wakeTvOsd();
       if (isFs && playerContainerRef.current) {
         requestAnimationFrame(() => {
+          if (zappingMode) {
+            playerContainerRef.current?.focus?.({ preventScroll: true });
+            return;
+          }
           const btn = playerContainerRef.current?.querySelector(
             '[data-tv-osd-first="true"], [data-focusable="true"]'
           );
@@ -206,7 +220,26 @@ export default function StreamModal({
     };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
-  }, [wakeTvOsd]);
+  }, [wakeTvOsd, zappingMode]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    const html = document.documentElement;
+    const body = document.body;
+    const active = Boolean(zappingMode);
+    const hideCursor = Boolean(zappingMode && (modoTv || detectTvUserAgent() || !tvOsdVisible));
+    html.classList.toggle("bm-zapping-active", active);
+    body.classList.toggle("bm-zapping-active", active);
+    html.classList.toggle("bm-zapping-cursor-hidden", hideCursor);
+    body.classList.toggle("bm-zapping-cursor-hidden", hideCursor);
+    if (active && (!tvOsdVisible || document.activeElement === document.body)) {
+      playerContainerRef.current?.focus?.({ preventScroll: true });
+    }
+    return () => {
+      html.classList.remove("bm-zapping-active", "bm-zapping-cursor-hidden");
+      body.classList.remove("bm-zapping-active", "bm-zapping-cursor-hidden");
+    };
+  }, [modoTv, tvOsdVisible, zappingMode]);
 
   useEffect(() => {
     setIdiomaActivo("ALL");
@@ -839,8 +872,17 @@ export default function StreamModal({
       onPrevChannel,
       onNextChannel,
       onBack: (opts) => {
-        if (typeof document !== "undefined" && document.fullscreenElement) {
-          document.exitFullscreen?.().catch(() => {});
+        if (typeof document !== "undefined") {
+          if (document.pointerLockElement && document.exitPointerLock) {
+            try {
+              document.exitPointerLock();
+            } catch {
+              // ignorar
+            }
+          }
+          if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+          }
         }
         liberarRecursosMedia();
         onClose?.(opts);
@@ -1095,12 +1137,35 @@ export default function StreamModal({
           {/* HTML5 + Embed Player Viewport (Fullscreen & Smart TV OSD Dock Container) */}
           <div
             ref={playerContainerRef}
+            tabIndex={zappingMode ? -1 : undefined}
+            data-zapping-stage={zappingMode ? "true" : undefined}
             data-tv-player-viewport="true"
-            onMouseMove={wakeTvOsd}
-            onClick={zappingMode ? wakeTvOsd : undefined}
+            onMouseMove={(e) => {
+              const prev = lastMousePosRef.current;
+              if (prev.x >= 0 && Math.abs(e.clientX - prev.x) < 10 && Math.abs(e.clientY - prev.y) < 10) {
+                return;
+              }
+              lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+              wakeTvOsd();
+            }}
+            onClick={
+              zappingMode
+                ? (e) => {
+                    if (e.target.closest("button")) return;
+                    wakeTvOsd();
+                    if ((modoTv || detectTvUserAgent()) && playerContainerRef.current?.requestPointerLock) {
+                      try {
+                        Promise.resolve(playerContainerRef.current.requestPointerLock()).catch(() => {});
+                      } catch {
+                        // ignorar si el navegador bloquea pointer lock
+                      }
+                    }
+                  }
+                : undefined
+            }
             className={
               zappingMode
-                ? "relative h-full w-full overflow-hidden bg-black"
+                ? "relative h-full w-full overflow-hidden bg-black outline-none"
                 : "relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black"
             }
           >
@@ -1127,11 +1192,14 @@ export default function StreamModal({
                     ref={videoRef}
                     controls={!zappingMode && !modoTv && !enPantallaCompleta}
                     tabIndex={zappingMode || modoTv || enPantallaCompleta ? -1 : undefined}
+                    disablePictureInPicture={zappingMode}
                     playsInline
                     autoPlay
                     onPlay={() => setReproduciendo(true)}
                     onPause={() => setReproduciendo(false)}
-                    className="h-full w-full bg-black object-contain"
+                    className={`h-full w-full bg-black object-contain ${
+                      zappingMode ? "pointer-events-none" : ""
+                    }`}
                   />
                   {!reproduciendoConfirmado && !hlsError && (
                     <div className="pointer-events-none absolute bottom-16 left-3 rounded-md bg-black/80 px-2.5 py-1 text-[11px] font-medium text-zinc-200">
@@ -1208,7 +1276,10 @@ export default function StreamModal({
                     }
                   }}
                   title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
-                  className="h-full w-full border-0 bg-black"
+                  tabIndex={zappingMode ? -1 : undefined}
+                  className={`h-full w-full border-0 bg-black ${
+                    zappingMode ? "pointer-events-none" : ""
+                  }`}
                   {...(modoEmbed === "sandbox"
                     ? {
                         sandbox:

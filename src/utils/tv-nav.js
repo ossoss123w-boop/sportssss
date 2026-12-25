@@ -340,6 +340,7 @@ function handleKeyDown(e) {
   const target = e.target;
   const editable = isEditableElement(target);
   const arrow = getArrowDirection(e);
+  const isZapping = Boolean(activeModal?.zappingMode);
 
   if (activeModal && typeof activeModal.onRemoteActivity === "function") {
     activeModal.onRemoteActivity();
@@ -347,7 +348,7 @@ function handleKeyDown(e) {
 
   // Flechas (37–40): preventDefault() SOLO fuera de input/textarea/select/contentEditable
   if (arrow) {
-    if (editable) {
+    if (editable && !isZapping) {
       if (arrow === "up" || arrow === "down") {
         e.preventDefault();
         if (!tvModeActive && readStoredTvMode() !== false) {
@@ -359,10 +360,16 @@ function handleKeyDown(e) {
     }
 
     e.preventDefault();
+    if (isZapping) {
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === "function") {
+        e.stopImmediatePropagation();
+      }
+    }
 
     const now = Date.now();
     if (
-      activeModal?.zappingMode &&
+      isZapping &&
       (arrow === "up" || arrow === "down") &&
       (activeModal.onPrevChannel || activeModal.onNextChannel)
     ) {
@@ -399,7 +406,11 @@ function handleKeyDown(e) {
       !["BUTTON", "A", "INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)
     ) {
       e.preventDefault();
-      active.click();
+      if (activeModal && typeof activeModal.onPlayPause === "function" && active.hasAttribute("data-zapping-stage")) {
+        activeModal.onPlayPause();
+      } else {
+        active.click();
+      }
     } else if (
       activeModal &&
       typeof activeModal.onRemoteActivity === "function" &&
@@ -414,10 +425,13 @@ function handleKeyDown(e) {
   // Atrás (Escape, Backspace, 27, 8, 166, 461, 10009, GoBack)
   if (isBackKey(e)) {
     const isBackspace = e.key === "Backspace" || (e.keyCode || e.which) === 8;
-    if (isBackspace && editable) {
+    if (isBackspace && editable && !isZapping) {
       return;
     }
     e.preventDefault();
+    if (isZapping) {
+      e.stopPropagation();
+    }
     if (activeModal?.zappingMode && typeof activeModal.onBack === "function") {
       activeModal.onBack();
       return;
@@ -471,6 +485,9 @@ function handleKeyDown(e) {
   // Cambio rápido de servidor / canal (PageUp/Down 33/34, CH+/CH- 427/428)
   if (activeModal && isServerPrevKey(e)) {
     e.preventDefault();
+    if (isZapping) {
+      e.stopPropagation();
+    }
     if (activeModal.zappingMode && activeModal.onNextChannel) {
       activeModal.onNextChannel();
     } else {
@@ -480,10 +497,25 @@ function handleKeyDown(e) {
   }
   if (activeModal && isServerNextKey(e)) {
     e.preventDefault();
+    if (isZapping) {
+      e.stopPropagation();
+    }
     if (activeModal.zappingMode && activeModal.onPrevChannel) {
       activeModal.onPrevChannel();
     } else {
       activeModal.onNextServer?.();
+    }
+  }
+}
+
+function handleKeyUp(e) {
+  if (!activeModal?.zappingMode) return;
+  const arrow = getArrowDirection(e);
+  if (arrow === "up" || arrow === "down" || isServerPrevKey(e) || isServerNextKey(e)) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === "function") {
+      e.stopImmediatePropagation();
     }
   }
 }
@@ -506,6 +538,13 @@ function handleFocusIn(e) {
   const modalRoot = getActiveModalContent();
   if (!modalRoot) return;
   if (!modalRoot.contains(e.target)) {
+    if (activeModal.zappingMode) {
+      const stage = modalRoot.querySelector('[data-zapping-stage="true"]');
+      if (stage) {
+        focusElement(stage, { scroll: false });
+        return;
+      }
+    }
     const items = getFocusableInScope(modalRoot, true);
     if (items.length > 0) {
       focusElement(items[0], { scroll: false });
@@ -536,12 +575,14 @@ export function initTvMode() {
     });
   }
 
-  window.addEventListener("keydown", handleKeyDown, { passive: false });
+  window.addEventListener("keydown", handleKeyDown, { capture: true, passive: false });
+  window.addEventListener("keyup", handleKeyUp, { capture: true, passive: false });
   window.addEventListener("popstate", handlePopState);
   document.addEventListener("focusin", handleFocusIn, true);
 
   return () => {
-    window.removeEventListener("keydown", handleKeyDown);
+    window.removeEventListener("keydown", handleKeyDown, { capture: true });
+    window.removeEventListener("keyup", handleKeyUp, { capture: true });
     window.removeEventListener("popstate", handlePopState);
     document.removeEventListener("focusin", handleFocusIn, true);
     initialized = false;
@@ -563,11 +604,23 @@ export function openModalFocusTrap(config) {
 
   activeModal = config;
 
-  // Añadir UNA sola entrada en el historial (no apilar al cambiar de partido dentro)
-  if (!hasModalHistoryEntry) {
+  // Añadir UNA sola entrada en el historial (con ruta /canales si aplica)
+  if (!hasModalHistoryEntry && !config.fromPopstate) {
     try {
-      window.history.pushState({ bmModal: true }, "");
-      hasModalHistoryEntry = true;
+      const targetUrl = config.historyUrl || "";
+      if (targetUrl) {
+        const curNorm = window.location.pathname.replace(/\/+$/, "") || "/";
+        const targetNorm = targetUrl.replace(/\/+$/, "") || "/";
+        if (curNorm !== targetNorm) {
+          window.history.pushState({ bmModal: true, bmRoute: targetUrl }, "", targetUrl);
+          hasModalHistoryEntry = true;
+        } else {
+          window.history.replaceState({ bmModal: true, bmRoute: targetUrl }, "", targetUrl);
+        }
+      } else {
+        window.history.pushState({ bmModal: true }, "");
+        hasModalHistoryEntry = true;
+      }
     } catch {
       // ignorar si el entorno restringe history
     }
@@ -576,6 +629,15 @@ export function openModalFocusTrap(config) {
   const focusFirstInRealModal = () => {
     const modalRoot = getActiveModalContent();
     if (!modalRoot) return false;
+    if (config.zappingMode) {
+      const stage = modalRoot.querySelector('[data-zapping-stage="true"]');
+      if (stage) {
+        if (!modalRoot.contains(document.activeElement) || document.activeElement === document.body) {
+          focusElement(stage, { scroll: false });
+        }
+        return true;
+      }
+    }
     const items = getFocusableInScope(modalRoot, false);
     if (items.length === 0) return false;
     if (!modalRoot.contains(document.activeElement)) {
@@ -620,12 +682,20 @@ export function updateModalHandlers(handlers) {
   }
 }
 
-export function closeModalFocusTrap({ fromPopstate = false } = {}) {
+export function closeModalFocusTrap({ fromPopstate = false, exitUrl = "" } = {}) {
   if (modalObserver) {
     modalObserver.disconnect();
     modalObserver = null;
   }
   activeModal = null;
+
+  if (typeof document !== "undefined" && document.pointerLockElement && document.exitPointerLock) {
+    try {
+      document.exitPointerLock();
+    } catch {
+      // ignorar
+    }
+  }
 
   if (!fromPopstate && hasModalHistoryEntry && typeof window !== "undefined") {
     hasModalHistoryEntry = false;
@@ -635,7 +705,14 @@ export function closeModalFocusTrap({ fromPopstate = false } = {}) {
     } catch {
       ignoreNextPopstate = false;
     }
-  } else if (fromPopstate) {
+  } else {
+    if (!fromPopstate && !hasModalHistoryEntry && exitUrl && typeof window !== "undefined") {
+      try {
+        window.history.replaceState(null, "", exitUrl);
+      } catch {
+        // ignorar
+      }
+    }
     hasModalHistoryEntry = false;
   }
 

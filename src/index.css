@@ -112,3 +112,21 @@ html.page-hidden .animate-pulse,
 html.page-hidden .animate-spin {
   animation-play-state: paused !important;
 }
+
+/* Bloqueo de desplazamiento y cursor en Modo Canales (VIDAA / Smart TV) */
+html.bm-zapping-active,
+body.bm-zapping-active {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+html.bm-zapping-cursor-hidden,
+html.bm-zapping-cursor-hidden *,
+html.bm-zapping-cursor-hidden *:hover,
+body.bm-zapping-cursor-hidden,
+body.bm-zapping-cursor-hidden * {
+  cursor: none !important;
+}

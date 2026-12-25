@@ -120,6 +120,26 @@ function formatearHoraCorta(isoUtc) {
   }
 }
 
+const CANALES_PATH = "/canales";
+const DEFAULT_PAGE_TITLE = "BYMONTANA Sports — Deporte en directo";
+const CANALES_PAGE_TITLE = "Canales TV — BYMONTANA";
+
+function isCanalesPath(pathname = "") {
+  return String(pathname || "").replace(/\/+$/, "").toLowerCase() === CANALES_PATH;
+}
+
+function buildChannelPseudoEvent(canal) {
+  return {
+    id: canal.id,
+    deporte: "Futbol",
+    liga: `${canal.categoria} · Canal TV 24/7`,
+    local: canal.nombre,
+    visitante: "",
+    estado: "EN DIRECTO",
+    esCanalTv: true,
+  };
+}
+
 function ResilientBadge({ src, alt, fallbackText, variant = "crest" }) {
   const [failed, setFailed] = useState(false);
 
@@ -352,6 +372,11 @@ function EventThumbnail({ evento }) {
 }
 
 export default function App() {
+  const initialCanalesEntry =
+    typeof window !== "undefined" &&
+    isCanalesPath(window.location.pathname) &&
+    TV_CHANNELS_ZAPPING_ORDER.length > 0;
+
   const [eventos, setEventos] = useState([]);
   const [cargandoEventos, setCargandoEventos] = useState(true);
   const [errorCarga, setErrorCarga] = useState("");
@@ -359,17 +384,20 @@ export default function App() {
   const [subcategoriaActiva, setSubcategoriaActiva] = useState("Todas");
   const [estadoFiltro, setEstadoFiltro] = useState("todos");
   const [busqueda, setBusqueda] = useState("");
-  const [eventoModal, setEventoModal] = useState(null);
+  const [eventoModal, setEventoModal] = useState(() =>
+    initialCanalesEntry ? buildChannelPseudoEvent(TV_CHANNELS_ZAPPING_ORDER[0]) : null
+  );
   const [fuentesModal, setFuentesModal] = useState([]);
-  const [extrayendoFuentes, setExtrayendoFuentes] = useState(false);
+  const [extrayendoFuentes, setExtrayendoFuentes] = useState(() => initialCanalesEntry);
   const [rejectedHosts, setRejectedHosts] = useState([]);
   const [canalIdiomaFiltro, setCanalIdiomaFiltro] = useState("ALL");
   const [modoTv, setModoTv] = useState(() => isTvModeActive());
-  const [modoCanalesZapping, setModoCanalesZapping] = useState(false);
+  const [modoCanalesZapping, setModoCanalesZapping] = useState(() => initialCanalesEntry);
   const [limiteEventosVisibles, setLimiteEventosVisibles] = useState(150);
 
   const carruselRef = useRef(null);
   const activeFetchCtrlRef = useRef(null);
+  const initialCanalesDoneRef = useRef(false);
 
   useEffect(() => {
     const cleanup = initTvMode();
@@ -548,7 +576,7 @@ export default function App() {
     setEventoModal(null);
     setExtrayendoFuentes(false);
     setRejectedHosts([]);
-    closeModalFocusTrap({ fromPopstate });
+    closeModalFocusTrap({ fromPopstate, exitUrl: "/" });
   }, []);
 
   const abrirReproductor = useCallback(
@@ -615,7 +643,7 @@ export default function App() {
   );
 
   const abrirCanalTv24 = useCallback(
-    async (canal, { zapping } = {}) => {
+    async (canal, { zapping, fromPopstate = false } = {}) => {
       if (!canal) return;
       const triggerEl =
         typeof document !== "undefined" && document.activeElement !== document.body
@@ -628,19 +656,13 @@ export default function App() {
       const controller = new AbortController();
       activeFetchCtrlRef.current = controller;
 
+      const effectiveZapping =
+        typeof zapping === "boolean" ? zapping : Boolean(modoCanalesZapping);
       if (typeof zapping === "boolean") {
         setModoCanalesZapping(zapping);
       }
 
-      const pseudoEvento = {
-        id: canal.id,
-        deporte: "Futbol",
-        liga: `${canal.categoria} · Canal TV 24/7`,
-        local: canal.nombre,
-        visitante: "",
-        estado: "EN DIRECTO",
-        esCanalTv: true,
-      };
+      const pseudoEvento = buildChannelPseudoEvent(canal);
       setEventoModal(pseudoEvento);
       setFuentesModal([]);
       setRejectedHosts([]);
@@ -650,6 +672,9 @@ export default function App() {
         getContainer: () => document.querySelector('[data-modal-content="true"]'),
         onBack: (opts) => cerrarReproductor(opts),
         triggerEl,
+        zappingMode: effectiveZapping,
+        historyUrl: effectiveZapping ? CANALES_PATH : "",
+        fromPopstate,
       });
 
       try {
@@ -665,8 +690,43 @@ export default function App() {
         }
       }
     },
-    [cerrarReproductor, registrarHostRechazado]
+    [cerrarReproductor, modoCanalesZapping, registrarHostRechazado]
   );
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title =
+      modoCanalesZapping && eventoModal?.esCanalTv
+        ? CANALES_PAGE_TITLE
+        : DEFAULT_PAGE_TITLE;
+  }, [eventoModal?.esCanalTv, modoCanalesZapping]);
+
+  useEffect(() => {
+    if (initialCanalesDoneRef.current) return;
+    initialCanalesDoneRef.current = true;
+    if (
+      typeof window !== "undefined" &&
+      isCanalesPath(window.location.pathname) &&
+      TV_CHANNELS_ZAPPING_ORDER.length > 0
+    ) {
+      abrirCanalTv24(TV_CHANNELS_ZAPPING_ORDER[0], { zapping: true });
+    }
+  }, [abrirCanalTv24]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onRoutePopState = () => {
+      if (isCanalesPath(window.location.pathname)) {
+        if (TV_CHANNELS_ZAPPING_ORDER.length > 0 && !(modoCanalesZapping && eventoModal?.esCanalTv)) {
+          abrirCanalTv24(TV_CHANNELS_ZAPPING_ORDER[0], { zapping: true, fromPopstate: true });
+        }
+      } else if (modoCanalesZapping && eventoModal?.esCanalTv) {
+        cerrarReproductor({ fromPopstate: true });
+      }
+    };
+    window.addEventListener("popstate", onRoutePopState);
+    return () => window.removeEventListener("popstate", onRoutePopState);
+  }, [abrirCanalTv24, cerrarReproductor, eventoModal?.esCanalTv, modoCanalesZapping]);
 
   const canalesTvFiltrados = useMemo(() => {
     if (canalIdiomaFiltro === "ALL") return TV_CHANNELS_24_7;
