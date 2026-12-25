@@ -200,6 +200,8 @@ const ALLOWED_HOSTS = [
   "d2qh3gh0k5vp3v.cloudfront.net",
   "shd-gcp-live.edgenextcdn.net",
   "cdn.live.easybroadcast.io",
+  "token.easybroadcast.io",
+  "snrt.player.easybroadcast.io",
   "edge13.vedge.infomaniak.com",
   "blogssimo.blogspot.com",
   "dai.google.com",
@@ -848,6 +850,18 @@ function rewriteM3u8Manifest(
       const u = new URL(trimmed, base);
       if (u.protocol !== "http:" && u.protocol !== "https:") return "";
       stripTrackingParams(u);
+      if (
+        base.searchParams.has("token") &&
+        base.searchParams.has("token_path") &&
+        u.hostname === base.hostname
+      ) {
+        for (const key of ["token", "token_path", "expires"]) {
+          const val = base.searchParams.get(key);
+          if (val && !u.searchParams.has(key)) {
+            u.searchParams.set(key, val);
+          }
+        }
+      }
       return u.toString();
     } catch {
       return "";

@@ -45,7 +45,20 @@ export function rewriteM3u8Manifest(manifestText, baseUrl, referer, requestOrigi
   const refParam = referer ? `&ref=${encodeURIComponent(referer)}` : "";
 
   const toAbsoluteHlsOrProxy = (rawUri, forceHls = false) => {
-    const resolved = new URL(rawUri.trim(), base).toString();
+    const u = new URL(rawUri.trim(), base);
+    if (
+      base.searchParams.has("token") &&
+      base.searchParams.has("token_path") &&
+      u.hostname === base.hostname
+    ) {
+      for (const key of ["token", "token_path", "expires"]) {
+        const val = base.searchParams.get(key);
+        if (val && !u.searchParams.has(key)) {
+          u.searchParams.set(key, val);
+        }
+      }
+    }
+    const resolved = u.toString();
     const isPlaylist = forceHls || /\.m3u8(\?|$)/i.test(resolved);
     const path = isPlaylist ? "/api/hls" : "/api/proxy";
     return `${requestOrigin}${path}?url=${encodeURIComponent(resolved)}${refParam}`;

@@ -75,6 +75,15 @@ const BEIN_XTRA_ARABIC_CHANNELS = [
 
 const MOROCCO_HOME_CHANNELS = [
   {
+    id: "tv-al-aoula-ma",
+    nombre: "Al Aoula HD",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "1080p",
+    tipo: "snrt-easybroadcast",
+    easyBroadcastId: "73_aloula_w1dqfwm",
+  },
+  {
     id: "tv-2m-ma",
     nombre: "2M Maroc FHD",
     idioma: "AR",
@@ -82,19 +91,24 @@ const MOROCCO_HOME_CHANNELS = [
     calidad: "1080p",
     tipo: "hls",
     forceFullProxy: true,
-    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/2m/index.m3u8",
+    m3u8Url:
+      "https://d2qh3gh0k5vp3v.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-n6pess5lwbghr/2M_ES.m3u8",
     backupM3u8Urls: [
       {
         url: "https://r.eu.cdn-redge.media/livehls/oeu/mt/live/2m_monde/live.livx/playlist.m3u8",
         label: "2M Monde HD (Respaldo)",
         forceFullProxy: true,
       },
-      {
-        url: "https://d2qh3gh0k5vp3v.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-n6pess5lwbghr/2M_ES.m3u8",
-        label: "2M Monde +1 (Respaldo)",
-        forceFullProxy: true,
-      },
     ],
+  },
+  {
+    id: "tv-al-maghribia-ma",
+    nombre: "Al Maghribia HD",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "1080p",
+    tipo: "snrt-easybroadcast",
+    easyBroadcastId: "73_almaghribia_83tz85q",
   },
   {
     id: "tv-mbc5-ma",
@@ -103,6 +117,7 @@ const MOROCCO_HOME_CHANNELS = [
     categoria: "Marruecos TV",
     calidad: "1080p",
     tipo: "hls",
+    forceFullProxy: true,
     referer: "https://shahid.mbc.net/",
     m3u8Url:
       "https://shd-gcp-live.edgenextcdn.net/live/bitmovin-mbc-5/ee6b000cee0629411b666ab26cb13e9b/index.m3u8",
@@ -146,13 +161,41 @@ const MOROCCO_HOME_CHANNELS = [
   },
   {
     id: "tv-tamazight-ma",
-    nombre: "Tamazight TV",
+    nombre: "Tamazight HD",
     idioma: "AR",
     categoria: "Marruecos TV",
-    calidad: "576p",
-    tipo: "hls",
-    forceFullProxy: true,
-    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/tamazight/index.m3u8",
+    calidad: "1080p",
+    tipo: "snrt-easybroadcast",
+    easyBroadcastId: "73_tamazight_tccybxt",
+  },
+  {
+    id: "tv-athaqafia-ma",
+    nombre: "Athaqafia (Arrabia)",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "1080p",
+    tipo: "snrt-easybroadcast",
+    easyBroadcastId: "73_arrabia_hthcj4p",
+  },
+  {
+    id: "tv-assadissa-ma",
+    nombre: "Assadissa",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "1080p",
+    tipo: "snrt-easybroadcast",
+    easyBroadcastId: "73_assadissa_7b7u5n1",
+  },
+  {
+    id: "tv-laayoune-ma",
+    nombre: "Laayoune TV",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "720p",
+    tipo: "snrt-easybroadcast",
+    easyBroadcastId: "73_laayoune_pgagr52",
+    backupM3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/laayoune/index.m3u8",
+    backupForceFullProxy: true,
   },
   {
     id: "tv-aflam-ma",
@@ -163,16 +206,6 @@ const MOROCCO_HOME_CHANNELS = [
     tipo: "hls",
     forceFullProxy: true,
     m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/aflam/index.m3u8",
-  },
-  {
-    id: "tv-laayoune-ma",
-    nombre: "Laayoune TV",
-    idioma: "AR",
-    categoria: "Marruecos TV",
-    calidad: "720p",
-    tipo: "hls",
-    forceFullProxy: true,
-    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/laayoune/index.m3u8",
   },
   {
     id: "tv-chada-ma",
@@ -823,8 +856,76 @@ export const TV_CHANNELS_ZAPPING_ORDER = [
   ),
 ];
 
+async function resolveSnrtEasyBroadcast(canal, options = {}) {
+  const id = canal.easyBroadcastId;
+  if (!id) return [];
+  const playlistBase = `https://cdn.live.easybroadcast.io/abr_corp/${id}/playlist.m3u8`;
+  const playerUrl = `https://snrt.player.easybroadcast.io/events/${id}`;
+  const tokenUrl = `https://token.easybroadcast.io/all?url=${encodeURIComponent(playlistBase)}`;
+  const sources = [];
+
+  const tokText = await fetchProxyText(tokenUrl, playerUrl, options);
+  const cleanedTok = (tokText || "").trim();
+  if (cleanedTok && /^token=/.test(cleanedTok)) {
+    const signedM3u8 = `${playlistBase}?${cleanedTok}`;
+    sources.push({
+      proveedorId: canal.id,
+      proveedor: "SNRT Oficial · HTML5 HD",
+      canal: canal.nombre,
+      tipo: "hls",
+      url: buildHlsUrl(signedM3u8, playerUrl),
+      rawUrl: signedM3u8,
+      referer: playerUrl,
+      forceFullProxy: false,
+      calidad: canal.calidad || "1080p",
+      idioma: canal.idioma || "AR",
+      verificado: true,
+      exacto: true,
+    });
+  }
+
+  if (canal.backupM3u8Url) {
+    const needsFull = Boolean(
+      canal.backupForceFullProxy || /^http:\/\//i.test(canal.backupM3u8Url)
+    );
+    sources.push({
+      proveedorId: `${canal.id}-bk`,
+      proveedor: "Canales TV · Respaldo",
+      canal: `${canal.nombre} · Respaldo`,
+      tipo: "hls",
+      url: `${buildHlsUrl(canal.backupM3u8Url, canal.backupM3u8Url)}${needsFull ? "&full=1" : ""}`,
+      rawUrl: canal.backupM3u8Url,
+      referer: canal.backupM3u8Url,
+      forceFullProxy: needsFull,
+      calidad: canal.calidad || "720p",
+      idioma: canal.idioma || "AR",
+      verificado: true,
+      exacto: true,
+    });
+  }
+
+  sources.push({
+    proveedorId: `${canal.id}-iframe`,
+    proveedor: "SNRT Player Oficial",
+    canal: `${canal.nombre} · Web`,
+    tipo: "iframe",
+    url: playerUrl,
+    rawUrl: playerUrl,
+    referer: "https://snrtlive.ma/",
+    calidad: canal.calidad || "1080p",
+    idioma: canal.idioma || "AR",
+    verificado: false,
+    exacto: true,
+  });
+
+  return sources;
+}
+
 export async function resolverCanalTv24(canal, options = {}) {
   if (!canal) return [];
+  if (canal.tipo === "snrt-easybroadcast") {
+    return resolveSnrtEasyBroadcast(canal, options);
+  }
   if (canal.tipo === "hls" && canal.m3u8Url) {
     const entries = [
       { url: canal.m3u8Url, label: canal.nombre, forceFullProxy: canal.forceFullProxy },
