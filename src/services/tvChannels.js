@@ -14,15 +14,15 @@ const BEIN_META = {
 };
 
 const BEIN_ARABIC_CHANNELS = [
-  { num: 1, daddyId: "91", altSplayer: ["san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 2, daddyId: "92", altSplayer: ["san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 3, daddyId: "93", altSplayer: ["san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 4, daddyId: "94", altSplayer: ["san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 5, daddyId: "95", altSplayer: ["san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 6, daddyId: "96", altSplayer: ["xiteme3311.publicvm.com", "san.publicvm.com"], livePathNum: 5 },
-  { num: 7, daddyId: "97", altSplayer: ["san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 8, daddyId: "98", altSplayer: ["san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 9, daddyId: "99", altSplayer: ["papsess.publicvm.com", "san.publicvm.com"], livePathNum: 1 },
+  { num: 1, daddyId: "91", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
+  { num: 2, daddyId: "92", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
+  { num: 3, daddyId: "93", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
+  { num: 4, daddyId: "94", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
+  { num: 5, daddyId: "95", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
+  { num: 6, daddyId: "96", altSplayer: ["suuiiiii.publicvm.com", "xiteme3311.publicvm.com", "san.publicvm.com"], livePathNum: 5 },
+  { num: 7, daddyId: "97", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
+  { num: 8, daddyId: "98", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
+  { num: 9, daddyId: "99", altSplayer: ["suuiiiii.publicvm.com", "papsess.publicvm.com", "san.publicvm.com"], livePathNum: 1 },
 ].map(({ num, daddyId, altSplayer, livePathNum }) => ({
   id: `tv-bein-hd${num}-ar`,
   nombre: `beIN Sports HD ${num} (Árabe)`,
@@ -32,6 +32,7 @@ const BEIN_ARABIC_CHANNELS = [
   tipo: "bein-tunnel",
   slug: `bein-sports-hd-${num}`,
   daddyId,
+  omxxUrl: `http://edge02.cdn.omxx.net/live/ar/qa/bein/bein_sport_${num}_fhd/index.m3u8`,
   splayerFallbacks: altSplayer.map(
     (h) => `https://${h}/splayer/Live${livePathNum || num}.php`
   ),
@@ -47,7 +48,9 @@ const BEIN_XTRA_ARABIC_CHANNELS = [
     tipo: "bein-tunnel",
     slug: "bein-sports-xtra-1",
     daddyId: "100",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/ar/qa/bein/bein_sport_xtra_1_hd/index.m3u8",
     splayerFallbacks: [
+      "https://suuiiiii.publicvm.com/splayer/Live10.php",
       "https://papsess.publicvm.com/splayer/Live1.php",
       "https://san.publicvm.com/splayer/Live10.php",
     ],
@@ -61,7 +64,9 @@ const BEIN_XTRA_ARABIC_CHANNELS = [
     tipo: "bein-tunnel",
     slug: "bein-sports-xtra-2",
     daddyId: "",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/ar/qa/bein/bein_sport_xtra_2_hd/index.m3u8",
     splayerFallbacks: [
+      "https://suuiiiii.publicvm.com/splayer/Live2.php",
       "https://papsess.publicvm.com/splayer/Live2.php",
       "https://san.publicvm.com/splayer/Live1.php",
     ],
@@ -70,6 +75,36 @@ const BEIN_XTRA_ARABIC_CHANNELS = [
 
 export const TV_CHANNELS_24_7 = [
   {
+    id: "tv-dazn-1-es",
+    nombre: "DAZN 1 España FHD",
+    idioma: "ES",
+    categoria: "Fútbol LaLiga y Champions",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/es/es/unit/dazn_1_fhd/index.m3u8",
+  },
+  {
+    id: "tv-dazn-3-es",
+    nombre: "DAZN 3 España FHD",
+    idioma: "ES",
+    categoria: "Fútbol y Deportes España",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/es/es/unit/dazn_3/index.m3u8",
+  },
+  {
+    id: "tv-dazn-f1-es",
+    nombre: "DAZN F1 España FHD",
+    idioma: "ES",
+    categoria: "Fórmula 1 y Motor en Español",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/es/es/unit/dazn_f1_fhd/index.m3u8",
+  },
+  {
     id: "tv-teledeporte-es",
     nombre: "Teledeporte (RTVE)",
     idioma: "ES",
@@ -77,15 +112,6 @@ export const TV_CHANNELS_24_7 = [
     calidad: "720p",
     tipo: "hls",
     m3u8Url: "https://rtvelivestream.rtve.es/rtvesec/tdp/tdp_main.m3u8",
-  },
-  {
-    id: "tv-realmadrid-es",
-    nombre: "Real Madrid TV Español FHD",
-    idioma: "ES",
-    categoria: "Fútbol y Club Oficial",
-    calidad: "1080p",
-    tipo: "hls",
-    m3u8Url: "https://rmtv.akamaized.net/hls/live/2043153/rmtv-es-web/master.m3u8",
   },
   {
     id: "tv-tyc-sports-es",
@@ -165,8 +191,57 @@ export const TV_CHANNELS_24_7 = [
     m3u8Url:
       "https://directes-tv-int.3catdirectes.cat/live-content/esport3-hls/master.m3u8",
   },
+  {
+    id: "tv-7tv-sevilla-es",
+    nombre: "7TV Sevilla Deportes",
+    idioma: "ES",
+    categoria: "Fútbol Andaluz y Actualidad",
+    calidad: "720p",
+    tipo: "hls",
+    m3u8Url: "https://especial7tv.gestec-video.com/hls/7TVSEVILLA.m3u8",
+  },
   ...BEIN_ARABIC_CHANNELS,
   ...BEIN_XTRA_ARABIC_CHANNELS,
+  {
+    id: "tv-alkass-1-ar",
+    nombre: "Alkass One FHD",
+    idioma: "AR",
+    categoria: "Fútbol Árabe y Copas",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/qa/alkass/alkass_1/index.m3u8",
+  },
+  {
+    id: "tv-alkass-2-ar",
+    nombre: "Alkass Two FHD",
+    idioma: "AR",
+    categoria: "Fútbol Árabe y Copas",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/qa/alkass/alkass_2/index.m3u8",
+  },
+  {
+    id: "tv-alkass-3-ar",
+    nombre: "Alkass Three FHD",
+    idioma: "AR",
+    categoria: "Fútbol Árabe y Copas",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/qa/alkass/alkass_3/index.m3u8",
+  },
+  {
+    id: "tv-alkass-4-ar",
+    nombre: "Alkass Four FHD",
+    idioma: "AR",
+    categoria: "Fútbol Árabe y Copas",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/qa/alkass/alkass_4/index.m3u8",
+  },
   {
     id: "tv-ktv-sport-ar",
     nombre: "KTV Sport FHD",
@@ -282,6 +357,64 @@ export const TV_CHANNELS_24_7 = [
     m3u8Url: "https://rmtv.akamaized.net/hls/live/2043154/rmtv-en-web/master.m3u8",
   },
   {
+    id: "tv-bein-1-en",
+    nombre: "beIN Sports English 1 FHD",
+    idioma: "EN",
+    categoria: "Football, Champions & Sports",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/qa/bein/bein_sport_1_en_hd/index.m3u8",
+  },
+  {
+    id: "tv-pfl-mma-en",
+    nombre: "PFL MMA FHD",
+    idioma: "EN",
+    categoria: "MMA & Combat",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://jmp2.uk/plu-64f6180130ab3300083d896b.m3u8",
+  },
+  {
+    id: "tv-mmatv-en",
+    nombre: "MMA-TV.com FHD",
+    idioma: "EN",
+    categoria: "MMA & Combat",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://streams2.sofast.tv/vglive-sk-462904/playlist.m3u8",
+  },
+  {
+    id: "tv-fightbox-en",
+    nombre: "FightBox HD",
+    idioma: "EN",
+    categoria: "MMA, Kickboxing & Combat",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://nosignal1.antenaplay.ro/hls/fightbox-hd/index.m3u8",
+  },
+  {
+    id: "tv-swerve-combat-en",
+    nombre: "Swerve Combat FHD",
+    idioma: "EN",
+    categoria: "MMA, Bare Knuckle & Combat",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "https://linear-253.frequency.stream/mt/roku/253/hls/master/playlist.m3u8",
+  },
+  {
+    id: "tv-glory-kickboxing-en",
+    nombre: "Glory Kickboxing FHD",
+    idioma: "EN",
+    categoria: "Kickboxing & MMA",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url:
+      "https://6f972d29.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWV1X0dsb3J5S2lja2JveGluZ19ITFM/playlist.m3u8",
+  },
+  {
     id: "tv-dazn-combat-en",
     nombre: "DAZN Combat",
     idioma: "EN",
@@ -298,6 +431,24 @@ export const TV_CHANNELS_24_7 = [
     calidad: "720p",
     tipo: "hls",
     m3u8Url: "https://jmp2.uk/plu-5ebc8688f3697d00072f7cf8.m3u8",
+  },
+  {
+    id: "tv-persiana-fight-en",
+    nombre: "Persiana Fight",
+    idioma: "EN",
+    categoria: "MMA & Wrestling",
+    calidad: "720p",
+    tipo: "hls",
+    m3u8Url: "https://fighthls.persiana.live/hls/stream.m3u8",
+  },
+  {
+    id: "tv-tvs-boxing-en",
+    nombre: "TVS Boxing",
+    idioma: "EN",
+    categoria: "Boxing & Combat",
+    calidad: "720p",
+    tipo: "hls",
+    m3u8Url: "https://rpn.bozztv.com/gusa/gusa-tvsboxing/index.m3u8",
   },
   {
     id: "tv-tennis-channel-en",
@@ -416,6 +567,27 @@ async function resolveBeinTunnel(canal, options = {}) {
     targetList.push(item);
   };
 
+  // Paso 0: Sondeo en paralelo del flujo HTML5 directo 24/7 (omxx bajo túnel HTTPS completo)
+  const omxxProbePromise =
+    canal.omxxUrl && !signal?.aborted
+      ? probeHlsSource(
+          {
+            proveedorId: canal.id,
+            proveedor: "beIN Arabia · HTML5 Directo",
+            canal: canal.nombre,
+            tipo: "hls",
+            url: `${buildHlsUrl(canal.omxxUrl, canal.omxxUrl)}&full=1`,
+            rawUrl: canal.omxxUrl,
+            referer: canal.omxxUrl,
+            forceFullProxy: true,
+            calidad: canal.calidad || "1080p",
+            idioma: "AR",
+            exacto: true,
+          },
+          { signal, onRejectedHost }
+        )
+      : Promise.resolve(null);
+
   // Paso 1: Salto dinámico en directo (pinkshooters -> shootinggames1/albaplayer -> splayer/blogssimo)
   const pinkUrl = `https://29.pinkshooters.com/${canal.slug}`;
   const pinkHtml = await fetchProxyText(pinkUrl, "https://yalla-shoot.trade/", options);
@@ -456,7 +628,7 @@ async function resolveBeinTunnel(canal, options = {}) {
     }
   }
 
-  // Añadir nodos splayer verificados de respaldo (por si albaplayer devuelve 403)
+  // Añadir nodos splayer verificados de respaldo (suuiiiii primero)
   for (const fb of canal.splayerFallbacks || []) {
     if (!splayerTargets.some((t) => t.url === fb)) {
       splayerTargets.push({ url: fb, ref: "https://35.shootinggames1.com/" });
@@ -464,11 +636,23 @@ async function resolveBeinTunnel(canal, options = {}) {
   }
 
   // Paso 2: Resolver splayer en paralelo y verificar .m3u8 activos antes de promover
-  const resolvedList = await Promise.allSettled(
-    splayerTargets
-      .slice(0, 3)
-      .map((tgt) => resolveSplayerPage(tgt.url, tgt.ref, canal, { signal, onRejectedHost }))
-  );
+  const [omxxResult, ...resolvedList] = await Promise.allSettled([
+    omxxProbePromise,
+    ...splayerTargets
+      .slice(0, 4)
+      .map((tgt) => resolveSplayerPage(tgt.url, tgt.ref, canal, { signal, onRejectedHost })),
+  ]);
+
+  if (omxxResult?.status === "fulfilled" && omxxResult.value?.verificado) {
+    pushUnique(hlsSources, {
+      ...omxxResult.value,
+      proveedorId: canal.id,
+      proveedor: "beIN Arabia · HTML5 Directo",
+      canal: canal.nombre,
+      idioma: "AR",
+      forceFullProxy: true,
+    });
+  }
 
   for (const res of resolvedList) {
     if (res.status !== "fulfilled" || !res.value) continue;
@@ -517,15 +701,17 @@ async function resolveBeinTunnel(canal, options = {}) {
 export async function resolverCanalTv24(canal, options = {}) {
   if (!canal) return [];
   if (canal.tipo === "hls" && canal.m3u8Url) {
+    const needsFull = Boolean(canal.forceFullProxy || /^http:\/\//i.test(canal.m3u8Url));
     return [
       {
         proveedorId: canal.id,
         proveedor: "Canales TV 24/7",
         canal: canal.nombre,
         tipo: "hls",
-        url: buildHlsUrl(canal.m3u8Url, canal.m3u8Url),
+        url: `${buildHlsUrl(canal.m3u8Url, canal.m3u8Url)}${needsFull ? "&full=1" : ""}`,
         rawUrl: canal.m3u8Url,
         referer: canal.m3u8Url,
+        forceFullProxy: needsFull,
         calidad: canal.calidad || "1080p",
         idioma: canal.idioma || "ES",
         verificado: true,

@@ -377,12 +377,15 @@ export default function StreamModal({
 
     let cancelado = false;
 
-    // 5-second watchdog: auto-skip if server stalls or stays spinning
+    const initialWatchdogMs =
+      fuentesFiltradas.length <= 1 ? 9000 : FAILOVER_TIMEOUT_MS;
+
+    // Watchdog adaptativo: 5s en multi-servidor, 9s en servidor único o tras recibir manifiesto
     watchdogRef.current = setTimeout(() => {
       if (!cancelado) {
-        saltarASiguienteServidor("Servidor lento (>5s sin señal)");
+        saltarASiguienteServidor("Servidor lento (sin respuesta de vídeo)");
       }
-    }, FAILOVER_TIMEOUT_MS);
+    }, initialWatchdogMs);
 
     const marcarReproduciendo = () => {
       if (cancelado) return;
@@ -461,6 +464,13 @@ export default function StreamModal({
 
           hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
             if (cancelado) return;
+            // El manifiesto respondió vivo: dar margen real para descargar claves AES-128 y primer segmento
+            limpiarWatchdog();
+            watchdogRef.current = setTimeout(() => {
+              if (!cancelado) {
+                saltarASiguienteServidor("El flujo tardó demasiado en entregar vídeo");
+              }
+            }, 8000);
             const parsedLevels = Array.isArray(data?.levels)
               ? data.levels
                   .map((lvl, idx) => ({
@@ -596,10 +606,13 @@ export default function StreamModal({
     saltarASiguienteServidor,
   ]);
 
-  // Resetear ?full=1 al cambiar de servidor o evento (siempre modo económico por defecto)
+  // Activar proxy de segmentos solo cuando es necesario (orígenes HTTP o sin CORS), si no modo económico
   useEffect(() => {
-    setHlsFullMode(false);
-  }, [fuenteBaseUrl, evento?.id]);
+    const needsFull = Boolean(
+      fuenteBase?.forceFullProxy || /^http:\/\//i.test(fuenteBase?.rawUrl || "")
+    );
+    setHlsFullMode(needsFull);
+  }, [fuenteBase?.forceFullProxy, fuenteBase?.rawUrl, fuenteBaseUrl, evento?.id]);
 
   const fuenteUrlKey = fuenteBase?.url || "";
   const fuenteRawKey = fuenteBase?.rawUrl || "";
