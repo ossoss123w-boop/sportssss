@@ -104,16 +104,25 @@ function esFuente1080Real(src) {
   return c === "4K" || c === "2160P" || c === "1080P" || c === "FHD";
 }
 
+const TURNSTILE_OR_ISP_RESET_RE = /(?:dembed\.st|dlstreams\.pk|thedaddy\.)/i;
+
+function isTurnstileOrIspEmbed(src) {
+  if (!src) return false;
+  if (src.proveedorId === "daddylive") return true;
+  return TURNSTILE_OR_ISP_RESET_RE.test(src.rawUrl || src.url || "");
+}
+
 function rankFuente(src) {
   const isMedia = src.tipo === "hls" || src.tipo === "html5";
   const is1080 = esFuente1080Real(src);
   if (isMedia && src.verificado && is1080) return 0;
   if (isMedia && src.verificado) return 1;
-  if (src.tipo === "iframe" && is1080) return 2;
-  if (src.tipo === "iframe") return 3;
+  if (src.tipo === "iframe" && !isTurnstileOrIspEmbed(src) && is1080) return 2;
+  if (src.tipo === "iframe" && !isTurnstileOrIspEmbed(src)) return 3;
   if (isMedia && is1080) return 4;
   if (isMedia) return 5;
-  return 6;
+  if (src.tipo === "iframe" && isTurnstileOrIspEmbed(src)) return 6;
+  return 7;
 }
 
 function rankCalidad(src) {
@@ -146,7 +155,7 @@ function rankProveedor1080(proveedorId = "") {
   ) {
     return 1;
   }
-  if (proveedorId === "daddylive") return 4;
+  if (proveedorId === "daddylive") return 5;
   return 2;
 }
 

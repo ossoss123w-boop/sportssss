@@ -642,7 +642,10 @@ export default function App() {
       });
 
       try {
-        const fuentes = await resolverCanalTv24(canal);
+        const fuentes = await resolverCanalTv24(canal, {
+          signal: controller.signal,
+          onRejectedHost: registrarHostRechazado,
+        });
         if (controller.signal.aborted) return;
         setFuentesModal(fuentes);
       } finally {
@@ -651,7 +654,7 @@ export default function App() {
         }
       }
     },
-    [cerrarReproductor]
+    [cerrarReproductor, registrarHostRechazado]
   );
 
   const canalesTvFiltrados = useMemo(() => {

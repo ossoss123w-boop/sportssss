@@ -1025,7 +1025,17 @@ export default function StreamModal({
           {iframeAviso && !esReproductorHtml5 && !proxyBlockedHost && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-400/25 bg-sky-400/10 px-3.5 py-2 text-xs text-sky-200">
               <span>{iframeAviso}</span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {fuentesFiltradas.length > 1 && (
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    onClick={irSiguienteFuenteOCanal}
+                    className="cursor-pointer rounded bg-white px-2.5 py-1 font-bold text-zinc-950 hover:bg-zinc-200"
+                  >
+                    Siguiente servidor
+                  </button>
+                )}
                 {modoEmbed !== "direct" && (
                   <button
                     type="button"
@@ -1135,7 +1145,25 @@ export default function StreamModal({
                       ? buildSafeProxyEmbedUrl(fuenteActiva)
                       : fuenteActiva.url
                   }
-                  onLoad={limpiarIframeTimer}
+                  onLoad={() => {
+                    limpiarIframeTimer();
+                    if (modoEmbed === "proxy") {
+                      try {
+                        const txt = iframeRef.current?.contentDocument?.body?.innerText || "";
+                        if (/Verification failed/i.test(txt)) {
+                          if (fuentesFiltradas.length > 1) {
+                            saltarASiguienteServidor("Antibot en proxy — probando túnel alternativo");
+                          } else {
+                            setIframeAviso(
+                              "El servidor bloqueó el túnel proxy con antibot (Verification failed). Prueba «Directo» o «Siguiente servidor»."
+                            );
+                          }
+                        }
+                      } catch {
+                        // Cross-origin frame (p. ej. Worker en otro origen): no inspeccionar
+                      }
+                    }
+                  }}
                   title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
                   className="h-full w-full border-0 bg-black"
                   {...(modoEmbed === "sandbox"
@@ -1559,10 +1587,10 @@ export default function StreamModal({
                 <div className="space-y-1.5 rounded-lg border border-white/8 bg-[#10151E] px-3 py-2 text-xs text-zinc-400">
                   <p>
                     {modoEmbed === "proxy"
-                      ? "Túnel Proxy Pro activo (sin sandbox bloqueante; filtro anti-anuncios y bloqueo de popups en tiempo real). Si la fuente muestra «Verification failed» (antibot del servidor), pulsa «Siguiente servidor» o «Directo»."
+                      ? "Túnel Proxy Pro activo (sin sandbox bloqueante; filtro anti-anuncios y bloqueo de popups en tiempo real). Si la fuente muestra «Verification failed» o no arranca, pulsa «Siguiente servidor» o «Directo»."
                       : modoEmbed === "sandbox"
-                      ? "Modo Anti-Popups activo (sandbox estricto sin popups ni redirección superior). Si el reproductor no arranca, cambia a «Túnel Proxy Pro» o «Directo»."
-                      : "Modo Directo compatible (ideal para Turnstile y DaddyLive sin bloqueo de sandbox). Si salen anuncios o no carga, cambia a «Túnel Proxy Pro» o pulsa «Siguiente servidor»."}
+                      ? "Modo Anti-Popups activo. Si tu operadora bloquea la conexión («Se ha restablecido la conexión»), pulsa «Siguiente servidor» para usar otro túnel o prueba «Túnel Proxy Pro»."
+                      : "Modo Directo compatible (ideal para Turnstile sin bloqueo de sandbox). Si tu operadora lo bloquea o salen anuncios, cambia a «Túnel Proxy Pro» o pulsa «Siguiente servidor»."}
                   </p>
                   <p className="text-[11px] text-zinc-500">
                     En Smart TV sin extensiones, los anuncios de terceros dentro del propio reproductor se bloquean a nivel de red usando AdGuard DNS o NextDNS.

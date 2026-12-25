@@ -230,7 +230,7 @@ export function getWorkerOrigin() {
 }
 
 const GUARD_AD_URL_RE =
-  /(?:aclib|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|doubleclick\.net|googlesyndication\.com)/i;
+  /(?:aclib|acscdn\.com|czernik\.org|marksdespitelinear\.com|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|waterera\.net|embed\.tawk\.to|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|doubleclick\.net|googlesyndication\.com|googleadservices\.com)/i;
 
 let windowOpenGuardInstalled = false;
 
@@ -243,10 +243,9 @@ export function installWindowOpenGuard() {
   if (typeof window === "undefined" || windowOpenGuardInstalled) return;
   windowOpenGuardInstalled = true;
   const origOpen = typeof window.open === "function" ? window.open.bind(window) : null;
-  if (!origOpen) return;
 
-  try {
-    window.open = function guardedOpen(url, target, features) {
+  if (origOpen) {
+    const guardedOpen = function guardedOpen(url, target, features) {
       const raw = typeof url === "string" ? url.trim() : "";
       if (!raw || GUARD_AD_URL_RE.test(raw)) return null;
       let parsed;
@@ -266,8 +265,42 @@ export function installWindowOpenGuard() {
       const safeFeatures = [features, "noopener", "noreferrer"].filter(Boolean).join(",");
       return origOpen(parsed.toString(), target || "_blank", safeFeatures);
     };
-  } catch {
-    // Algunos navegadores antiguos impiden reasignar window.open
+
+    try {
+      Object.defineProperty(window, "open", {
+        value: guardedOpen,
+        writable: false,
+        configurable: false,
+      });
+    } catch {
+      try {
+        window.open = guardedOpen;
+      } catch {
+        // Algunos navegadores antiguos impiden reasignar window.open
+      }
+    }
+  }
+
+  // Bloqueo en captura ante enlaces de anuncios inyectados o popups al abrir el reproductor
+  if (typeof document !== "undefined") {
+    document.addEventListener(
+      "click",
+      (ev) => {
+        let node = ev?.target;
+        while (node && node !== document && node.nodeType === 1) {
+          if (node.tagName === "A") {
+            const href = node.getAttribute("href") || "";
+            if (GUARD_AD_URL_RE.test(href) || /^javascript:/i.test(href.trim())) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              return;
+            }
+          }
+          node = node.parentElement;
+        }
+      },
+      true
+    );
   }
 
   // Protección contra redirecciones/cierres accidentales solo mientras el reproductor esté abierto

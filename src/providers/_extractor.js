@@ -1,10 +1,10 @@
 import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
 const PLAYER_URL_HINT =
-  /(embed|player|playstream|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max)/i;
+  /(embed|player|playstream|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max|publicvm\.com|splayer)/i;
 
 const NOISE_URL_HINT =
-  /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org)/i;
+  /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org|waterera\.net|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|marksdespitelinear\.com|top-vpn|wyylde|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|disable-devtool)/i;
 
 const ARABIC_TEAM_ALIASES = {
   "real madrid": ["ريال مدريد", "الريال"],
@@ -256,9 +256,9 @@ export function extractEmbedSourcesFromHtml(
     pushCandidate(match[1], "m3u8", "hls");
   }
 
-  // Player config literals (file/source/hls/streamUrl/manifestUrl) including relative .m3u8 paths
+  // Player config literals (file/source/hls/STREAM_URL/manifestUrl) including relative .m3u8 paths
   const configMediaRegex =
-    /(?:file|source|src|hls|hlsUrl|streamUrl|manifestUrl|playlist|url)\s*[:=]\s*["'`]((?:https?:\/\/|\/)[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
+    /(?:file|source|src|hls(?:_?url)?|stream(?:_?url)?|manifest(?:_?url)?|playlist(?:_?url)?|url)\s*[:=]\s*["'`]((?:https?:\/\/|\/)[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
   while ((match = configMediaRegex.exec(normalizedHtml)) !== null) {
     pushCandidate(match[1], "player config m3u8", "hls");
   }
@@ -439,7 +439,7 @@ export async function unwrapUrlToHls(
 
   const walk = async (url, ref, depth = 0) => {
     if (signal?.aborted) return;
-    if (!url || seen.has(url) || depth > 3 || !isCloudflareSafeUrl(url)) return;
+    if (!url || seen.has(url) || depth > 4 || !isCloudflareSafeUrl(url)) return;
     seen.add(url);
 
     if (/\.m3u8(\?|$)/i.test(url)) {
@@ -478,9 +478,26 @@ export async function unwrapUrlToHls(
         results.push(s);
       }
 
+      // En túneles reales tipo splayer/albaplayer, conservar el iframe limpio como respaldo si el .m3u8 no verifica
+      if (directMedia.length > 0 && depth > 0 && /\/splayer\/|publicvm\.com/i.test(url)) {
+        results.push({
+          proveedorId: providerMeta.id,
+          proveedor: providerMeta.nombre,
+          canal: canalLabel || providerMeta.nombre,
+          tipo: "iframe",
+          url,
+          rawUrl: url,
+          referer: ref || providerMeta.origen,
+          calidad: calidadHint,
+          idioma: providerMeta.idiomaDefault || "EN",
+          exacto,
+          verificado: false,
+        });
+      }
+
       if (directMedia.length === 0) {
         const iframes = found.filter((s) => s.tipo === "iframe").slice(0, 2);
-        if (depth < 3 && iframes.length > 0) {
+        if (depth < 4 && iframes.length > 0) {
           await Promise.allSettled(iframes.map((ifr) => walk(ifr.rawUrl, url, depth + 1)));
         }
         // Keep clean deepest embed iframe as exact-match fallback

@@ -183,6 +183,9 @@ const ALLOWED_HOSTS = [
   "imn-live.esite-lab.com",
   "5c7b683162943.streamlock.net",
   "shootinggames1.com",
+  "san.publicvm.com",
+  "papsess.publicvm.com",
+  "xiteme3311.publicvm.com",
   "blogssimo.blogspot.com",
   "dai.google.com",
 ];
@@ -250,11 +253,11 @@ const BYPASS_CDN_HOSTS = new Set([
 
 // Dominios de publicidad/popunder/rastreo para filtrar por URL corta (sin regex globales)
 const AD_SCRIPT_URL_RE =
-  /(?:aclib|acscdn\.com|czernik\.org|marksdespitelinear\.com|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
+  /(?:aclib|acscdn\.com|czernik\.org|marksdespitelinear\.com|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|waterera\.net|embed\.tawk\.to|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
 
 // Tokens breves para neutralizar scripts inline de popunders en HTMLRewriter
 const AD_INLINE_TOKEN_RE =
-  /(?:runPop|runAutoTag|aclib|popads|exoclick|juicyads|puJsDomain|openWindowIFrame|openWindowA|disable-devtool|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com)/i;
+  /(?:ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|runPop|runAutoTag|aclib|popads|exoclick|juicyads|puJsDomain|openWindowIFrame|openWindowA|disable-devtool|embed\.tawk\.to|waterera\.net|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com)/i;
 
 // Tokens exactos de clase CSS (comparación mediante Set, nunca subcadenas)
 // Esto evita falsos positivos como header, load, loading, shadow, fade o read.
@@ -902,8 +905,8 @@ var PROXY_SEGMENTS=${safeProxySegments};
 var SEGMENT_RE=/\\.(?:ts|m4s|aac|mp4|cmfv|cmfa)(?:$|\\?|#)/i;
 var PLAYLIST_RE=/\\.m3u8(?:$|\\?|#)/i;
 var BYPASS_RE=/(?:challenges\\.cloudflare\\.com|fonts\\.googleapis\\.com|fonts\\.gstatic\\.com|cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com)/i;
-var AD_URL_RE=/(?:aclib|acscdn\\.com|czernik\\.org|marksdespitelinear\\.com|profitableratecpmnetwork\\.com|livenswhacked\\.com|vbcojhroxkoaf\\.online|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\\.com|magsrv\\.com|onclickalgo\\.com|popunder\\.net|tsyndicate\\.com|trafficjunky\\.net|trafficstars\\.com|ero-advertising|popmyads|bidgear|adnxs\\.com|wyylde|top-vpn|capitalhospitals\\.org|imasdk\\.googleapis\\.com|pubads\\.g\\.doubleclick|betteradsystem|a-ads\\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\\.ai|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|taboola\\.com|outbrain\\.com)/i;
-var POP_FN_RE=/(?:window\\.open|_blank|popunder|runPop|aclib|popads|exoclick|puJsDomain|openWindowIFrame|openWindowA|top\\.location|parent\\.location|clickCount|click_count|popCount|adCount|openTab|newTab)/i;
+var AD_URL_RE=/(?:aclib|acscdn\\.com|czernik\\.org|marksdespitelinear\\.com|profitableratecpmnetwork\\.com|livenswhacked\\.com|vbcojhroxkoaf\\.online|waterera\\.net|embed\\.tawk\\.to|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\\.com|magsrv\\.com|onclickalgo\\.com|popunder\\.net|tsyndicate\\.com|trafficjunky\\.net|trafficstars\\.com|ero-advertising|popmyads|bidgear|adnxs\\.com|wyylde|top-vpn|capitalhospitals\\.org|imasdk\\.googleapis\\.com|pubads\\.g\\.doubleclick|betteradsystem|a-ads\\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\\.ai|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|taboola\\.com|outbrain\\.com)/i;
+var POP_FN_RE=/(?:ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|window\\.open|_blank|popunder|runPop|aclib|popads|exoclick|puJsDomain|openWindowIFrame|openWindowA|top\\.location|parent\\.location|clickCount|click_count|popCount|adCount|openTab|newTab|waterera|tawk\\.to)/i;
 var discoveredHls={};
 function notifyHlsDiscovered(absUrl){
   try{
@@ -1153,7 +1156,7 @@ try{
 try{
   var shieldStyle=document.createElement("style");
   shieldStyle.setAttribute("data-bm-shield","1");
-  shieldStyle.textContent='ins.adsbygoogle,[data-ad],[data-ad-slot],[data-adzone],[class*="skip-ad" i],[class*="skipad" i],[id*="skip-ad" i],[id*="skipad" i],[class*="preroll" i],[class*="vast-" i],[class*="ad-overlay" i],[class*="popunder" i],.jw-ads,.vjs-ad-overlay,iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="imasdk"],iframe[src*="exoclick"],iframe[src*="popads"],iframe[src*="adsterra"],iframe[src*="propellerads"],iframe[src*="hilltopads"],iframe[src*="clickadu"],iframe[src*="monetag"],iframe[src*="realsrv"],iframe[src*="trafficjunky"],iframe[src*="admaven"],a[href*="wyylde"],a[href*="exoclick"],a[href*="popads"],a[href*="adsterra"],a[href*="top-vpn"]{display:none!important;pointer-events:none!important;visibility:hidden!important;opacity:0!important;}';
+  shieldStyle.textContent='ins.adsbygoogle,[data-ad],[data-ad-slot],[data-adzone],[class*="skip-ad" i],[class*="skipad" i],[id*="skip-ad" i],[id*="skipad" i],[class*="preroll" i],[class*="vast-" i],[class*="ad-overlay" i],[class*="popunder" i],.jw-ads,.vjs-ad-overlay,.tawk-min-container,[id*="tawk"],iframe[src*="tawk.to"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="imasdk"],iframe[src*="exoclick"],iframe[src*="popads"],iframe[src*="adsterra"],iframe[src*="propellerads"],iframe[src*="hilltopads"],iframe[src*="clickadu"],iframe[src*="monetag"],iframe[src*="realsrv"],iframe[src*="trafficjunky"],iframe[src*="admaven"],a[href*="wyylde"],a[href*="exoclick"],a[href*="popads"],a[href*="adsterra"],a[href*="top-vpn"]{display:none!important;pointer-events:none!important;visibility:hidden!important;opacity:0!important;}';
   (document.head||document.documentElement).appendChild(shieldStyle);
 }catch(e){}
 
@@ -1533,15 +1536,23 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
         }
       },
     })
-    // 5) <a>: limpiar parámetros de rastreo
+    // 5) <a>: limpiar parámetros de rastreo y enlaces publicitarios conocidos
     .on("a[href]", {
       element(el) {
         const href = el.getAttribute("href");
         if (!href) return;
+        if (AD_SCRIPT_URL_RE.test(href)) {
+          el.remove();
+          return;
+        }
         try {
           const u = new URL(href, effectiveUrl);
           if (u.protocol === "javascript:") {
             el.removeAttribute("href");
+            return;
+          }
+          if (AD_SCRIPT_URL_RE.test(u.toString())) {
+            el.remove();
             return;
           }
           if (stripTrackingParams(u)) {
