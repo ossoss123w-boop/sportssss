@@ -188,14 +188,14 @@ const MOROCCO_HOME_CHANNELS = [
   },
   {
     id: "tv-laayoune-ma",
-    nombre: "Laayoune TV",
+    nombre: "Laayoune TV HD",
     idioma: "AR",
     categoria: "Marruecos TV",
     calidad: "720p",
-    tipo: "snrt-easybroadcast",
-    easyBroadcastId: "73_laayoune_pgagr52",
-    backupM3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/laayoune/index.m3u8",
-    backupForceFullProxy: true,
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/laayoune/index.m3u8",
+    backupSnrtId: "73_laayoune_pgagr52",
   },
   {
     id: "tv-aflam-ma",
@@ -931,7 +931,7 @@ export async function resolverCanalTv24(canal, options = {}) {
       { url: canal.m3u8Url, label: canal.nombre, forceFullProxy: canal.forceFullProxy },
       ...(canal.backupM3u8Urls || []),
     ];
-    return entries.map((entry, idx) => {
+    const primarySources = entries.map((entry, idx) => {
       const needsFull = Boolean(entry.forceFullProxy || /^http:\/\//i.test(entry.url));
       const ref = entry.referer ?? canal.referer ?? entry.url;
       return {
@@ -949,6 +949,14 @@ export async function resolverCanalTv24(canal, options = {}) {
         exacto: true,
       };
     });
+    if (canal.backupSnrtId) {
+      const snrtBackups = await resolveSnrtEasyBroadcast(
+        { ...canal, easyBroadcastId: canal.backupSnrtId, backupM3u8Url: "" },
+        options
+      );
+      return [...primarySources, ...snrtBackups];
+    }
+    return primarySources;
   }
 
   if (canal.tipo === "bein-tunnel") {

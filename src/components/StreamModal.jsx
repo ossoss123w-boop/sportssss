@@ -121,6 +121,11 @@ export default function StreamModal({
   const osdTimerRef = useRef(null);
   const autoFullscreenDoneRef = useRef(false);
   const lastMousePosRef = useRef({ x: -1, y: -1 });
+  const reproduciendoIntentRef = useRef(true);
+  const autoMutedByPolicyRef = useRef(false);
+  const silenciadoManualRef = useRef(false);
+  const pausedAtRef = useRef(0);
+  const activeHlsUrlRef = useRef("");
 
   const limpiarWatchdog = useCallback(() => {
     if (watchdogRef.current) {
@@ -250,6 +255,8 @@ export default function StreamModal({
     setProxyBlockedHost(null);
     setHlsFullMode(false);
     setStreamClass("");
+    reproduciendoIntentRef.current = true;
+    pausedAtRef.current = 0;
     setReproduciendo(true);
     setReproduciendoConfirmado(false);
     setFallidos(new Set());
@@ -429,8 +436,16 @@ export default function StreamModal({
       if (cancelado) return;
       limpiarWatchdog();
       setReproduciendoConfirmado(true);
+      setReproduciendo(!video.paused);
       setHlsError("");
       setAutoSkipAviso("");
+    };
+
+    const marcarPausado = () => {
+      if (cancelado) return;
+      if (video.paused) {
+        setReproduciendo(false);
+      }
     };
 
     const actualizarResolucionVideo = () => {
@@ -438,14 +453,59 @@ export default function StreamModal({
       setResolucionEnVivo(`${video.videoWidth}x${video.videoHeight}`);
     };
 
+    const intentarPlayDirecto = () => {
+      if (cancelado || !reproduciendoIntentRef.current) return;
+      if (silenciadoManualRef.current) {
+        video.muted = true;
+      } else if (!autoMutedByPolicyRef.current) {
+        video.muted = false;
+      }
+      const playAttempt = video.play();
+      if (playAttempt && typeof playAttempt.then === "function") {
+        playAttempt
+          .then(() => {
+            if (!cancelado) setReproduciendo(true);
+          })
+          .catch(() => {
+            if (cancelado) return;
+            if (!video.muted && !silenciadoManualRef.current) {
+              autoMutedByPolicyRef.current = true;
+              video.muted = true;
+              setSilenciado(true);
+              const mutedAttempt = video.play();
+              if (mutedAttempt && typeof mutedAttempt.then === "function") {
+                mutedAttempt
+                  .then(() => {
+                    if (!cancelado) setReproduciendo(true);
+                  })
+                  .catch(() => {
+                    if (!cancelado) setReproduciendo(false);
+                  });
+              }
+            } else {
+              setReproduciendo(false);
+            }
+          });
+      }
+    };
+
+    const intentarPlayAlTenerBuffer = () => {
+      if (!cancelado && reproduciendoIntentRef.current && video.paused) {
+        intentarPlayDirecto();
+      }
+    };
+
     video.addEventListener("playing", marcarReproduciendo);
     video.addEventListener("loadeddata", marcarReproduciendo);
+    video.addEventListener("pause", marcarPausado);
+    video.addEventListener("canplay", intentarPlayAlTenerBuffer);
     video.addEventListener("loadedmetadata", actualizarResolucionVideo);
     video.addEventListener("resize", actualizarResolucionVideo);
 
     if (fuenteActiva.tipo === "html5") {
+      activeHlsUrlRef.current = "";
       video.src = fuenteActiva.url;
-      video.play().catch(() => {});
+      intentarPlayDirecto();
       const onError = () => {
         if (!cancelado) {
           saltarASiguienteServidor("Error al cargar HTML5");
@@ -457,6 +517,8 @@ export default function StreamModal({
         limpiarWatchdog();
         video.removeEventListener("playing", marcarReproduciendo);
         video.removeEventListener("loadeddata", marcarReproduciendo);
+        video.removeEventListener("pause", marcarPausado);
+        video.removeEventListener("canplay", intentarPlayAlTenerBuffer);
         video.removeEventListener("loadedmetadata", actualizarResolucionVideo);
         video.removeEventListener("resize", actualizarResolucionVideo);
         video.removeEventListener("error", onError);
@@ -467,6 +529,7 @@ export default function StreamModal({
     }
 
     const streamUrl = normalizarHlsRelativa(fuenteActiva.url, hlsFullMode);
+    activeHlsUrlRef.current = streamUrl;
 
     // Carga diferida real de hls.js: no entra en el bundle inicial
     import("hls.js")
@@ -478,6 +541,8 @@ export default function StreamModal({
           const hls = new Hls({
             enableWorker: !lowMem,
             lowLatencyMode: true,
+            capLevelToPlayerSize: false,
+            startLevel: -1,
             maxBufferLength: lowMem ? 18 : 30,
             maxMaxBufferLength: lowMem ? 30 : 60,
             backBufferLength: lowMem ? 15 : 30,
@@ -528,7 +593,9 @@ export default function StreamModal({
             if (parsedLevels.length > 0) {
               const topLevel = parsedLevels[0];
               if (parsedLevels.length > 1) {
+                hls.startLevel = topLevel.index;
                 hls.currentLevel = topLevel.index;
+                hls.nextLevel = topLevel.index;
                 setNivelCalidad(topLevel.index);
               } else {
                 setNivelCalidad(-1);
@@ -539,7 +606,11 @@ export default function StreamModal({
             } else {
               setNivelCalidad(-1);
             }
-            video.play().catch(() => {});
+            intentarPlayDirecto();
+          });
+
+          hls.on(Hls.Events.FRAG_BUFFERED, () => {
+            intentarPlayAlTenerBuffer();
           });
 
           hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
@@ -593,7 +664,7 @@ export default function StreamModal({
 
         if (video.canPlayType("application/vnd.apple.mpegurl")) {
           video.src = streamUrl;
-          video.play().catch(() => {});
+          intentarPlayDirecto();
           const handleNativeError = () => {
             if (!cancelado) {
               saltarASiguienteServidor("Flujo HLS no respondió");
@@ -618,6 +689,8 @@ export default function StreamModal({
       limpiarWatchdog();
       video.removeEventListener("playing", marcarReproduciendo);
       video.removeEventListener("loadeddata", marcarReproduciendo);
+      video.removeEventListener("pause", marcarPausado);
+      video.removeEventListener("canplay", intentarPlayAlTenerBuffer);
       video.removeEventListener("loadedmetadata", actualizarResolucionVideo);
       video.removeEventListener("resize", actualizarResolucionVideo);
       if (hlsRef.current) {
@@ -808,25 +881,109 @@ export default function StreamModal({
     wakeTvOsd();
   }, [evento, fuenteActiva, modoTv, wakeTvOsd, zappingMode]);
 
+  const restaurarSonidoSiAutoMute = useCallback(() => {
+    if (!autoMutedByPolicyRef.current || silenciadoManualRef.current) return;
+    autoMutedByPolicyRef.current = false;
+    const video = videoRef.current;
+    if (video) {
+      video.muted = false;
+    }
+    setSilenciado(false);
+  }, []);
+
   const togglePlayPause = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
+    restaurarSonidoSiAutoMute();
     if (video.paused) {
-      video.play().catch(() => {});
-      setReproduciendo(true);
+      reproduciendoIntentRef.current = true;
+      const pauseMs = pausedAtRef.current ? Date.now() - pausedAtRef.current : 0;
+      pausedAtRef.current = 0;
+
+      if (hlsRef.current) {
+        const hls = hlsRef.current;
+        const livePos = hls.liveSyncPosition;
+        const gapBehind = Number.isFinite(livePos) ? livePos - video.currentTime : pauseMs / 1000;
+        if (pauseMs > 20000 || gapBehind > 25) {
+          try {
+            if (activeHlsUrlRef.current) {
+              hls.stopLoad();
+              hls.loadSource(activeHlsUrlRef.current);
+            } else {
+              hls.startLoad(-1);
+            }
+          } catch {
+            hls.startLoad(-1);
+          }
+        } else {
+          try {
+            hls.startLoad(-1);
+          } catch {
+            // ignorar
+          }
+          if (Number.isFinite(livePos) && livePos > video.currentTime + 1) {
+            try {
+              video.currentTime = livePos;
+            } catch {
+              // ignorar
+            }
+          } else if (video.seekable && video.seekable.length > 0) {
+            const liveEnd = video.seekable.end(video.seekable.length - 1);
+            if (Number.isFinite(liveEnd) && liveEnd > video.currentTime + 1.5) {
+              try {
+                video.currentTime = Math.max(0, liveEnd - 1.5);
+              } catch {
+                // ignorar
+              }
+            }
+          }
+        }
+      } else if (video.seekable && video.seekable.length > 0) {
+        const liveEnd = video.seekable.end(video.seekable.length - 1);
+        if (Number.isFinite(liveEnd) && liveEnd > video.currentTime + 1.5) {
+          try {
+            video.currentTime = Math.max(0, liveEnd - 1.5);
+          } catch {
+            // ignorar
+          }
+        }
+      }
+
+      const playRes = video.play();
+      if (playRes && typeof playRes.then === "function") {
+        playRes
+          .then(() => setReproduciendo(true))
+          .catch(() => {
+            if (!silenciadoManualRef.current) {
+              autoMutedByPolicyRef.current = true;
+              video.muted = true;
+              setSilenciado(true);
+              video.play().then(() => setReproduciendo(true)).catch(() => setReproduciendo(false));
+            } else {
+              setReproduciendo(false);
+            }
+          });
+      } else {
+        setReproduciendo(true);
+      }
     } else {
+      reproduciendoIntentRef.current = false;
+      pausedAtRef.current = Date.now();
       limpiarWatchdog();
       video.pause();
       setReproduciendo(false);
     }
     wakeTvOsd();
-  }, [limpiarWatchdog, wakeTvOsd]);
+  }, [limpiarWatchdog, restaurarSonidoSiAutoMute, wakeTvOsd]);
 
   const toggleMute = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
-    video.muted = !video.muted;
-    setSilenciado(video.muted);
+    const nextMuted = !video.muted;
+    video.muted = nextMuted;
+    autoMutedByPolicyRef.current = false;
+    silenciadoManualRef.current = nextMuted;
+    setSilenciado(nextMuted);
     wakeTvOsd();
   }, [wakeTvOsd]);
 
@@ -891,6 +1048,7 @@ export default function StreamModal({
       onToggleMute: toggleMute,
       onToggleFullscreen: toggleFullscreen,
       onRemoteActivity: wakeTvOsd,
+      onUserGesture: restaurarSonidoSiAutoMute,
       onPrevServer: irAnteriorFuenteOCanal,
       onNextServer: irSiguienteFuenteOCanal,
     });
@@ -902,6 +1060,7 @@ export default function StreamModal({
     onClose,
     onNextChannel,
     onPrevChannel,
+    restaurarSonidoSiAutoMute,
     toggleFullscreen,
     toggleMute,
     togglePlayPause,
@@ -1148,9 +1307,11 @@ export default function StreamModal({
               lastMousePosRef.current = { x: e.clientX, y: e.clientY };
               wakeTvOsd();
             }}
+            onPointerDown={restaurarSonidoSiAutoMute}
             onClick={
               zappingMode
                 ? (e) => {
+                    restaurarSonidoSiAutoMute();
                     if (e.target.closest("button")) return;
                     wakeTvOsd();
                     if ((modoTv || detectTvUserAgent()) && playerContainerRef.current?.requestPointerLock) {
@@ -1161,7 +1322,7 @@ export default function StreamModal({
                       }
                     }
                   }
-                : undefined
+                : restaurarSonidoSiAutoMute
             }
             className={
               zappingMode
@@ -1373,7 +1534,7 @@ export default function StreamModal({
                     </div>
                     <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
                       {zappingMode
-                        ? "▲/▼ Canal · ◀/▶ Botones · OK Pausa · Atrás Salir"
+                        ? "▲/▼ o L1/R1 Canal · ◀/▶ Botones · OK/X Pausa-Directo · O/Atrás Salir"
                         : "Cruceta: mover · OK: elegir · CH±: cambiar señal · Atrás: salir"}
                     </span>
                   </div>

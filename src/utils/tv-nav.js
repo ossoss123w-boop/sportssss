@@ -34,6 +34,10 @@ let hasModalHistoryEntry = false;
 let ignoreNextPopstate = false;
 let activeModal = null;
 let modalObserver = null;
+let gamepadRafId = 0;
+let gamepadProbeTimer = 0;
+const prevGamepadBtns = new Map();
+const prevGamepadAxes = new Map();
 const modeSubscribers = new Set();
 
 export function detectTvUserAgent() {
@@ -345,6 +349,9 @@ function handleKeyDown(e) {
   if (activeModal && typeof activeModal.onRemoteActivity === "function") {
     activeModal.onRemoteActivity();
   }
+  if (activeModal && typeof activeModal.onUserGesture === "function") {
+    activeModal.onUserGesture();
+  }
 
   // Flechas (37–40): preventDefault() SOLO fuera de input/textarea/select/contentEditable
   if (arrow) {
@@ -552,6 +559,187 @@ function handleFocusIn(e) {
   }
 }
 
+function triggerDirectionalAction(direction) {
+  const isZapping = Boolean(activeModal?.zappingMode);
+  if (activeModal && typeof activeModal.onRemoteActivity === "function") {
+    activeModal.onRemoteActivity();
+  }
+  if (activeModal && typeof activeModal.onUserGesture === "function") {
+    activeModal.onUserGesture();
+  }
+  if (
+    isZapping &&
+    (direction === "up" || direction === "down") &&
+    (activeModal.onPrevChannel || activeModal.onNextChannel)
+  ) {
+    const now = Date.now();
+    if (now - lastZapAt < ZAP_REPEAT_THROTTLE_MS) return;
+    lastZapAt = now;
+    if (direction === "down") {
+      activeModal.onNextChannel?.();
+    } else {
+      activeModal.onPrevChannel?.();
+    }
+    return;
+  }
+  if (!tvModeActive && readStoredTvMode() !== false) {
+    setTvMode(true, { persist: false });
+  }
+  moveSpatialFocus(direction);
+}
+
+function triggerOkAction() {
+  if (activeModal && typeof activeModal.onRemoteActivity === "function") {
+    activeModal.onRemoteActivity();
+  }
+  if (activeModal && typeof activeModal.onUserGesture === "function") {
+    activeModal.onUserGesture();
+  }
+  const active = document.activeElement;
+  if (
+    active &&
+    active.nodeType === 1 &&
+    !["BUTTON", "A", "INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)
+  ) {
+    if (activeModal && typeof activeModal.onPlayPause === "function" && active.hasAttribute("data-zapping-stage")) {
+      activeModal.onPlayPause();
+    } else {
+      active.click();
+    }
+  } else if (active && active.tagName === "BUTTON") {
+    active.click();
+  } else if (activeModal && typeof activeModal.onPlayPause === "function") {
+    activeModal.onPlayPause();
+  }
+}
+
+function hasAnyConnectedGamepad() {
+  if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") return false;
+  try {
+    const pads = navigator.getGamepads();
+    if (!pads) return false;
+    for (let i = 0; i < pads.length; i += 1) {
+      if (pads[i] && pads[i].connected) return true;
+    }
+  } catch {
+    // ignorar
+  }
+  return false;
+}
+
+function pollGamepads() {
+  gamepadRafId = 0;
+  if (!initialized || typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
+    return;
+  }
+  let pads = null;
+  try {
+    pads = navigator.getGamepads();
+  } catch {
+    pads = null;
+  }
+  let anyConnected = false;
+  if (pads) {
+    for (let p = 0; p < pads.length; p += 1) {
+      const pad = pads[p];
+      if (!pad || !pad.connected) {
+        prevGamepadBtns.delete(p);
+        prevGamepadAxes.delete(p);
+        continue;
+      }
+      anyConnected = true;
+      const buttons = pad.buttons || [];
+      const prevBtns = prevGamepadBtns.get(p) || [];
+      const curBtns = [];
+      const isPressed = (idx) => Boolean(buttons[idx] && (buttons[idx].pressed || buttons[idx].value > 0.55));
+      const justPressed = (idx) => curBtns[idx] && !prevBtns[idx];
+
+      for (let b = 0; b < Math.min(buttons.length, 18); b += 1) {
+        curBtns[b] = isPressed(b);
+      }
+
+      if (curBtns.some(Boolean) && activeModal?.onUserGesture) {
+        activeModal.onUserGesture();
+      }
+
+      // PS4 DualShock 4 / W3C Standard Gamepad mapping:
+      // 12=Up, 13=Down, 14=Left, 15=Right, 4=L1, 5=R1, 6=L2, 7=R2, 0=Cross(X), 1=Circle(O), 2=Square, 3=Triangle
+      if (justPressed(12)) triggerDirectionalAction("up");
+      else if (justPressed(13)) triggerDirectionalAction("down");
+      else if (justPressed(14)) triggerDirectionalAction("left");
+      else if (justPressed(15)) triggerDirectionalAction("right");
+
+      if (justPressed(4) || justPressed(6)) {
+        activeModal?.onRemoteActivity?.();
+        if (activeModal?.zappingMode && activeModal.onPrevChannel) {
+          activeModal.onPrevChannel();
+        } else {
+          activeModal?.onPrevServer?.();
+        }
+      }
+      if (justPressed(5) || justPressed(7)) {
+        activeModal?.onRemoteActivity?.();
+        if (activeModal?.zappingMode && activeModal.onNextChannel) {
+          activeModal.onNextChannel();
+        } else {
+          activeModal?.onNextServer?.();
+        }
+      }
+      if (justPressed(0)) {
+        triggerOkAction();
+      }
+      if (justPressed(1)) {
+        activeModal?.onRemoteActivity?.();
+        activeModal?.onBack?.();
+      }
+      if (justPressed(2)) {
+        activeModal?.onRemoteActivity?.();
+        activeModal?.onToggleMute?.();
+      }
+      if (justPressed(3)) {
+        activeModal?.onRemoteActivity?.();
+        activeModal?.onToggleFullscreen?.();
+      }
+
+      // Joystick izquierdo con zona muerta para no disparar en bucle
+      const axX = Number(pad.axes?.[0] || 0);
+      const axY = Number(pad.axes?.[1] || 0);
+      const prevAxis = prevGamepadAxes.get(p) || { x: 0, y: 0 };
+      let nextY = prevAxis.y;
+      if (axY < -0.75) nextY = -1;
+      else if (axY > 0.75) nextY = 1;
+      else if (Math.abs(axY) < 0.35) nextY = 0;
+
+      if (nextY !== prevAxis.y) {
+        if (nextY === -1) triggerDirectionalAction("up");
+        else if (nextY === 1) triggerDirectionalAction("down");
+      }
+
+      let nextX = prevAxis.x;
+      if (axX < -0.75) nextX = -1;
+      else if (axX > 0.75) nextX = 1;
+      else if (Math.abs(axX) < 0.35) nextX = 0;
+
+      if (nextX !== prevAxis.x) {
+        if (nextX === -1) triggerDirectionalAction("left");
+        else if (nextX === 1) triggerDirectionalAction("right");
+      }
+
+      prevGamepadBtns.set(p, curBtns);
+      prevGamepadAxes.set(p, { x: nextX, y: nextY });
+    }
+  }
+  if (anyConnected && typeof requestAnimationFrame === "function") {
+    gamepadRafId = requestAnimationFrame(pollGamepads);
+  }
+}
+
+function startGamepadLoopIfPresent() {
+  if (!gamepadRafId && hasAnyConnectedGamepad() && typeof requestAnimationFrame === "function") {
+    gamepadRafId = requestAnimationFrame(pollGamepads);
+  }
+}
+
 export function initTvMode() {
   if (initialized || typeof window === "undefined") return () => {};
   initialized = true;
@@ -578,13 +766,29 @@ export function initTvMode() {
   window.addEventListener("keydown", handleKeyDown, { capture: true, passive: false });
   window.addEventListener("keyup", handleKeyUp, { capture: true, passive: false });
   window.addEventListener("popstate", handlePopState);
+  window.addEventListener("gamepadconnected", startGamepadLoopIfPresent);
   document.addEventListener("focusin", handleFocusIn, true);
+  startGamepadLoopIfPresent();
+  gamepadProbeTimer = window.setInterval(() => {
+    if (!gamepadRafId && (activeModal || tvModeActive)) {
+      startGamepadLoopIfPresent();
+    }
+  }, 1000);
 
   return () => {
     window.removeEventListener("keydown", handleKeyDown, { capture: true });
     window.removeEventListener("keyup", handleKeyUp, { capture: true });
     window.removeEventListener("popstate", handlePopState);
+    window.removeEventListener("gamepadconnected", startGamepadLoopIfPresent);
     document.removeEventListener("focusin", handleFocusIn, true);
+    if (gamepadRafId && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(gamepadRafId);
+      gamepadRafId = 0;
+    }
+    if (gamepadProbeTimer) {
+      clearInterval(gamepadProbeTimer);
+      gamepadProbeTimer = 0;
+    }
     initialized = false;
   };
 }
