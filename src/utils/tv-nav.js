@@ -22,11 +22,13 @@ const TV_UA_RE =
   /(VIDAA|Tizen|web0S|WebOS|Android TV|SmartTV|SMART-TV|Hisense|BRAVIA|AFT[A-Z0-9]*|FireTV|Fire TV|Roku|NetCast|Viera|GoogleTV|CrKey)/i;
 
 const KEY_REPEAT_THROTTLE_MS = 120;
+const ZAP_REPEAT_THROTTLE_MS = 180;
 const FOCUS_SELECTOR = '[data-focusable], button, a[href], select, input, textarea, [tabindex]:not([tabindex="-1"])';
 
 let tvModeActive = false;
 let initialized = false;
 let lastArrowAt = 0;
+let lastZapAt = 0;
 let lastFocusedBeforeModal = null;
 let hasModalHistoryEntry = false;
 let ignoreNextPopstate = false;
@@ -359,6 +361,23 @@ function handleKeyDown(e) {
     e.preventDefault();
 
     const now = Date.now();
+    if (
+      activeModal?.zappingMode &&
+      (arrow === "up" || arrow === "down") &&
+      (activeModal.onPrevChannel || activeModal.onNextChannel)
+    ) {
+      if (e.repeat && now - lastZapAt < ZAP_REPEAT_THROTTLE_MS) {
+        return;
+      }
+      lastZapAt = now;
+      if (arrow === "down") {
+        activeModal.onNextChannel?.();
+      } else {
+        activeModal.onPrevChannel?.();
+      }
+      return;
+    }
+
     if (e.repeat && now - lastArrowAt < KEY_REPEAT_THROTTLE_MS) {
       return;
     }
@@ -399,6 +418,10 @@ function handleKeyDown(e) {
       return;
     }
     e.preventDefault();
+    if (activeModal?.zappingMode && typeof activeModal.onBack === "function") {
+      activeModal.onBack();
+      return;
+    }
     if (typeof document !== "undefined" && document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {});
       return;
@@ -448,12 +471,20 @@ function handleKeyDown(e) {
   // Cambio rápido de servidor / canal (PageUp/Down 33/34, CH+/CH- 427/428)
   if (activeModal && isServerPrevKey(e)) {
     e.preventDefault();
-    activeModal.onPrevServer?.();
+    if (activeModal.zappingMode && activeModal.onNextChannel) {
+      activeModal.onNextChannel();
+    } else {
+      activeModal.onPrevServer?.();
+    }
     return;
   }
   if (activeModal && isServerNextKey(e)) {
     e.preventDefault();
-    activeModal.onNextServer?.();
+    if (activeModal.zappingMode && activeModal.onPrevChannel) {
+      activeModal.onPrevChannel();
+    } else {
+      activeModal.onNextServer?.();
+    }
   }
 }
 

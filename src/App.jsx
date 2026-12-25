@@ -17,7 +17,11 @@ import {
   porDeporte,
 } from "./providers/index.js";
 import { cargarEventosDeportivos } from "./services/sportsData.js";
-import { TV_CHANNELS_24_7, resolverCanalTv24 } from "./services/tvChannels.js";
+import {
+  TV_CHANNELS_24_7,
+  TV_CHANNELS_ZAPPING_ORDER,
+  resolverCanalTv24,
+} from "./services/tvChannels.js";
 import { applyTopPreconnectHints, fetchProviderRanking } from "./utils/network.js";
 import {
   closeModalFocusTrap,
@@ -361,6 +365,7 @@ export default function App() {
   const [rejectedHosts, setRejectedHosts] = useState([]);
   const [canalIdiomaFiltro, setCanalIdiomaFiltro] = useState("ALL");
   const [modoTv, setModoTv] = useState(() => isTvModeActive());
+  const [modoCanalesZapping, setModoCanalesZapping] = useState(false);
   const [limiteEventosVisibles, setLimiteEventosVisibles] = useState(150);
 
   const carruselRef = useRef(null);
@@ -539,6 +544,7 @@ export default function App() {
       activeFetchCtrlRef.current.abort();
       activeFetchCtrlRef.current = null;
     }
+    setModoCanalesZapping(false);
     setEventoModal(null);
     setExtrayendoFuentes(false);
     setRejectedHosts([]);
@@ -559,6 +565,7 @@ export default function App() {
       const controller = new AbortController();
       activeFetchCtrlRef.current = controller;
 
+      setModoCanalesZapping(false);
       setEventoModal(evento);
       setFuentesModal(evento.fuentes || []);
       setRejectedHosts([]);
@@ -608,7 +615,7 @@ export default function App() {
   );
 
   const abrirCanalTv24 = useCallback(
-    async (canal) => {
+    async (canal, { zapping } = {}) => {
       if (!canal) return;
       const triggerEl =
         typeof document !== "undefined" && document.activeElement !== document.body
@@ -620,6 +627,10 @@ export default function App() {
       }
       const controller = new AbortController();
       activeFetchCtrlRef.current = controller;
+
+      if (typeof zapping === "boolean") {
+        setModoCanalesZapping(zapping);
+      }
 
       const pseudoEvento = {
         id: canal.id,
@@ -662,16 +673,31 @@ export default function App() {
     return TV_CHANNELS_24_7.filter((c) => c.idioma === canalIdiomaFiltro);
   }, [canalIdiomaFiltro]);
 
+  const canalListaActiva = useMemo(
+    () => (modoCanalesZapping ? TV_CHANNELS_ZAPPING_ORDER : canalesTvFiltrados),
+    [canalesTvFiltrados, modoCanalesZapping]
+  );
+
+  const canalActivoIndex = useMemo(() => {
+    if (!eventoModal?.esCanalTv) return -1;
+    return canalListaActiva.findIndex((c) => c.id === eventoModal.id);
+  }, [canalListaActiva, eventoModal]);
+
   const navegarCanalTv24 = useCallback(
     (delta) => {
-      if (!eventoModal?.esCanalTv || canalesTvFiltrados.length <= 1) return;
-      const idx = canalesTvFiltrados.findIndex((c) => c.id === eventoModal.id);
+      if (!eventoModal?.esCanalTv || canalListaActiva.length <= 1) return;
+      const idx = canalListaActiva.findIndex((c) => c.id === eventoModal.id);
       const base = idx === -1 ? 0 : idx;
-      const nextIdx = (base + delta + canalesTvFiltrados.length) % canalesTvFiltrados.length;
-      abrirCanalTv24(canalesTvFiltrados[nextIdx]);
+      const nextIdx = (base + delta + canalListaActiva.length) % canalListaActiva.length;
+      abrirCanalTv24(canalListaActiva[nextIdx]);
     },
-    [abrirCanalTv24, canalesTvFiltrados, eventoModal]
+    [abrirCanalTv24, canalListaActiva, eventoModal]
   );
+
+  const handleAbrirModoCanales = useCallback(() => {
+    if (TV_CHANNELS_ZAPPING_ORDER.length === 0) return;
+    abrirCanalTv24(TV_CHANNELS_ZAPPING_ORDER[0], { zapping: true });
+  }, [abrirCanalTv24]);
 
   const proveedoresManuales = useMemo(() => {
     return porDeporte(categoriaActiva).slice(0, 3);
@@ -773,6 +799,20 @@ export default function App() {
               }`}
             >
               {modoTv ? "Modo TV: ON" : "Modo TV"}
+            </button>
+            <button
+              type="button"
+              data-focusable="true"
+              onClick={handleAbrirModoCanales}
+              title="Abrir canales de Marruecos, beIN Sports y TV en directo a pantalla completa"
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                modoCanalesZapping && eventoModal?.esCanalTv
+                  ? "border-emerald-400 bg-emerald-400 text-zinc-950"
+                  : "border-white/15 bg-[#121721] text-zinc-200 hover:border-white/30 hover:text-white"
+              }`}
+            >
+              <Tv className="h-3.5 w-3.5" />
+              Canales
             </button>
             <button
               type="button"
@@ -1392,13 +1432,16 @@ export default function App() {
             cargando={extrayendoFuentes}
             rejectedHosts={rejectedHosts}
             modoTv={modoTv}
+            zappingMode={modoCanalesZapping && Boolean(eventoModal?.esCanalTv)}
+            channelNumber={canalActivoIndex >= 0 ? canalActivoIndex + 1 : 0}
+            channelTotal={canalListaActiva.length}
             onPrevChannel={
-              eventoModal?.esCanalTv && canalesTvFiltrados.length > 1
+              eventoModal?.esCanalTv && canalListaActiva.length > 1
                 ? () => navegarCanalTv24(-1)
                 : null
             }
             onNextChannel={
-              eventoModal?.esCanalTv && canalesTvFiltrados.length > 1
+              eventoModal?.esCanalTv && canalListaActiva.length > 1
                 ? () => navegarCanalTv24(1)
                 : null
             }

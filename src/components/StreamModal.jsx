@@ -80,6 +80,9 @@ export default function StreamModal({
   cargando = false,
   rejectedHosts = [],
   modoTv = false,
+  zappingMode = false,
+  channelNumber = 0,
+  channelTotal = 0,
   onPrevChannel = null,
   onNextChannel = null,
   onRejectedHost,
@@ -171,8 +174,8 @@ export default function StreamModal({
     }
     osdTimerRef.current = setTimeout(() => {
       setTvOsdVisible(false);
-    }, 6000);
-  }, []);
+    }, zappingMode ? 4000 : 6000);
+  }, [zappingMode]);
 
   const handleClose = useCallback(() => {
     if (osdTimerRef.current) {
@@ -223,11 +226,13 @@ export default function StreamModal({
     setPromotedHls(null);
     setDemotedPromotedKeys(new Set());
     setResolucionEnVivo("");
-    autoFullscreenDoneRef.current = false;
+    if (!zappingMode) {
+      autoFullscreenDoneRef.current = false;
+    }
     wakeTvOsd();
     limpiarWatchdog();
     limpiarIframeTimer();
-  }, [evento?.id, limpiarIframeTimer, limpiarWatchdog, wakeTvOsd]);
+  }, [evento?.id, limpiarIframeTimer, limpiarWatchdog, wakeTvOsd, zappingMode]);
 
   // Limpieza al desmontar (las teclas Escape/Backspace/461/10009 las gestiona tv-nav.js)
   useEffect(() => {
@@ -755,20 +760,20 @@ export default function StreamModal({
     wakeTvOsd();
   }, [wakeTvOsd]);
 
-  // En Modo TV, pasar automáticamente a pantalla completa al tener señal lista
+  // En Modo TV o Modo Canales, pasar automáticamente a pantalla completa al tener señal lista
   useEffect(() => {
-    if (!modoTv || !evento || !fuenteActiva || autoFullscreenDoneRef.current) {
+    if ((!modoTv && !zappingMode) || !evento || (!fuenteActiva && !zappingMode) || autoFullscreenDoneRef.current) {
       return;
     }
     autoFullscreenDoneRef.current = true;
     const container = playerContainerRef.current;
     if (container && !document.fullscreenElement && typeof container.requestFullscreen === "function") {
       container.requestFullscreen().catch(() => {
-        // Algunos navegadores bloquean fullscreen automático si pasó el gesto inicial; el botón OSD permite 1 clic OK
+        // Algunos navegadores bloquean fullscreen automático si pasó el gesto inicial; en Modo Canales se muestra a pantalla completa CSS 100vw×100vh igualmente
       });
     }
     wakeTvOsd();
-  }, [evento, fuenteActiva, modoTv, wakeTvOsd]);
+  }, [evento, fuenteActiva, modoTv, wakeTvOsd, zappingMode]);
 
   const togglePlayPause = useCallback(() => {
     const video = videoRef.current;
@@ -826,10 +831,13 @@ export default function StreamModal({
     wakeTvOsd();
   }, [nivelCalidad, nivelesCalidad, wakeTvOsd]);
 
-  // Conectar botones multimedia, color y cambio de canal/servidor del mando Smart TV
+  // Conectar botones multimedia, color, zapping Arriba/Abajo y cambio de canal/servidor del mando Smart TV
   useEffect(() => {
     if (!evento) return;
     updateModalHandlers({
+      zappingMode: Boolean(zappingMode),
+      onPrevChannel,
+      onNextChannel,
       onBack: (opts) => {
         if (typeof document !== "undefined" && document.fullscreenElement) {
           document.exitFullscreen?.().catch(() => {});
@@ -850,10 +858,13 @@ export default function StreamModal({
     irSiguienteFuenteOCanal,
     liberarRecursosMedia,
     onClose,
+    onNextChannel,
+    onPrevChannel,
     toggleFullscreen,
     toggleMute,
     togglePlayPause,
     wakeTvOsd,
+    zappingMode,
   ]);
 
   const servidoresPorIdioma = useMemo(() => {
@@ -895,9 +906,13 @@ export default function StreamModal({
     }
   };
 
+  const channelLabelNum = channelNumber > 0 ? `CH ${String(channelNumber).padStart(2, "0")}` : "";
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-6 backdrop-blur-sm"
+      className={`fixed inset-0 z-50 flex items-center justify-center ${
+        zappingMode ? "bg-black p-0" : "bg-black/85 p-3 sm:p-6 backdrop-blur-sm"
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="stream-modal-title"
@@ -907,47 +922,53 @@ export default function StreamModal({
     >
       <div
         data-modal-content="true"
-        className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0B0F17] shadow-2xl"
+        className={`flex flex-col overflow-hidden bg-[#0B0F17] ${
+          zappingMode
+            ? "h-screen w-screen max-w-none rounded-none border-0 bg-black"
+            : "max-h-[94vh] w-full max-w-5xl rounded-2xl border border-white/10 shadow-2xl"
+        }`}
       >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between gap-4 border-b border-white/8 px-4 py-3.5 sm:px-6">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-zinc-400">
-              <span>{evento.deporte === "Futbol" ? "Fútbol" : evento.deporte}</span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate">{evento.liga}</span>
-              {enDirecto && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1 font-semibold text-red-400">
-                    <Radio className="h-3.5 w-3.5" />
-                    EN DIRECTO
-                  </span>
-                </>
-              )}
+        {/* Modal Header (oculto en Modo Canales zapping para pantalla completa limpia) */}
+        {!zappingMode && (
+          <div className="flex items-center justify-between gap-4 border-b border-white/8 px-4 py-3.5 sm:px-6">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs text-zinc-400">
+                <span>{evento.deporte === "Futbol" ? "Fútbol" : evento.deporte}</span>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">{evento.liga}</span>
+                {enDirecto && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-red-400">
+                      <Radio className="h-3.5 w-3.5" />
+                      EN DIRECTO
+                    </span>
+                  </>
+                )}
+              </div>
+              <h2
+                id="stream-modal-title"
+                className="mt-0.5 truncate font-display text-xl font-bold tracking-tight text-white sm:text-2xl"
+              >
+                {tituloEvento}
+              </h2>
             </div>
-            <h2
-              id="stream-modal-title"
-              className="mt-0.5 truncate font-display text-xl font-bold tracking-tight text-white sm:text-2xl"
-            >
-              {tituloEvento}
-            </h2>
-          </div>
 
-          <button
-            type="button"
-            data-focusable="true"
-            data-autofocus="true"
-            onClick={handleClose}
-            aria-label="Cerrar reproductor"
-            className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-[#141A24] text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+            <button
+              type="button"
+              data-focusable="true"
+              data-autofocus="true"
+              onClick={handleClose}
+              aria-label="Cerrar reproductor"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-[#141A24] text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        )}
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+        <div className={zappingMode ? "flex-1 overflow-hidden p-0" : "flex-1 overflow-y-auto p-4 sm:p-6"}>
           {/* Language Selector (3 Idiomas: Español, Árabe, Inglés + Todos) */}
           {!evento.esCanalTv && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -1076,17 +1097,26 @@ export default function StreamModal({
             ref={playerContainerRef}
             data-tv-player-viewport="true"
             onMouseMove={wakeTvOsd}
-            className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black"
+            onClick={zappingMode ? wakeTvOsd : undefined}
+            className={
+              zappingMode
+                ? "relative h-full w-full overflow-hidden bg-black"
+                : "relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black"
+            }
           >
             {cargando && fuentes.length === 0 ? (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
                 <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
                 <div>
                   <p className="text-sm font-semibold text-white">
-                    Verificando señales exactas para este partido
+                    {zappingMode
+                      ? `Sintonizando ${channelLabelNum ? `${channelLabelNum} · ` : ""}${tituloEvento}`
+                      : "Verificando señales exactas para este partido"}
                   </p>
                   <p className="mt-1 text-xs text-zinc-400">
-                    Comprobando disponibilidad HTML5 y embeds en Español, Árabe e Inglés...
+                    {zappingMode
+                      ? "Conectando flujo en directo · Pulsa Arriba o Abajo en el mando para cambiar de canal"
+                      : "Comprobando disponibilidad HTML5 y embeds en Español, Árabe e Inglés..."}
                   </p>
                 </div>
               </div>
@@ -1095,8 +1125,8 @@ export default function StreamModal({
                 <>
                   <video
                     ref={videoRef}
-                    controls={!modoTv && !enPantallaCompleta}
-                    tabIndex={modoTv || enPantallaCompleta ? -1 : undefined}
+                    controls={!zappingMode && !modoTv && !enPantallaCompleta}
+                    tabIndex={zappingMode || modoTv || enPantallaCompleta ? -1 : undefined}
                     playsInline
                     autoPlay
                     onPlay={() => setReproduciendo(true)}
@@ -1242,34 +1272,82 @@ export default function StreamModal({
             )}
 
             {/* Barra OSD Smart TV (100% manejable con cruceta y botón OK sin ratón) */}
-            {fuenteActiva &&
-              (modoTv || enPantallaCompleta) &&
-              (tvOsdVisible || !reproduciendo || hlsError) && (
+            {(zappingMode || ((fuenteActiva) && (modoTv || enPantallaCompleta))) &&
+              (tvOsdVisible || !reproduciendo || hlsError || (cargando && fuentes.length === 0)) && (
                 <div
                   data-tv-osd="true"
-                  className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-4 pb-4 pt-8"
+                  className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-4 pb-4 pt-10 sm:px-6"
                 >
-                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
-                    <span className="truncate font-bold text-white">
-                      {tituloEvento} ·{" "}
-                      {fuenteActiva.canal && fuenteActiva.canal !== fuenteActiva.proveedor
-                        ? fuenteActiva.canal
-                        : fuenteActiva.proveedor}
-                    </span>
+                  <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 text-xs text-zinc-300">
+                    <div className="flex min-w-0 items-baseline gap-2.5">
+                      {channelLabelNum && (
+                        <span className="shrink-0 font-mono text-sm font-bold text-amber-400 tabular-nums">
+                          {channelLabelNum}
+                          {channelTotal > 0 ? `/${channelTotal}` : ""}
+                        </span>
+                      )}
+                      <span className="truncate font-display text-base font-bold text-white sm:text-lg">
+                        {tituloEvento}
+                      </span>
+                      <span aria-hidden="true" className="text-zinc-500">
+                        ·
+                      </span>
+                      <span className="hidden truncate text-xs text-zinc-300 sm:inline">
+                        {fuenteActiva
+                          ? fuenteActiva.canal && fuenteActiva.canal !== fuenteActiva.proveedor
+                            ? fuenteActiva.canal
+                            : fuenteActiva.proveedor
+                          : evento.liga}
+                      </span>
+                    </div>
                     <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
-                      Cruceta: mover · OK: elegir · CH±: cambiar señal · Atrás: salir
+                      {zappingMode
+                        ? "▲/▼ Canal · ◀/▶ Botones · OK Pausa · Atrás Salir"
+                        : "Cruceta: mover · OK: elegir · CH±: cambiar señal · Atrás: salir"}
                     </span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {esReproductorHtml5 && (
+                    {zappingMode && onPrevChannel && onNextChannel && (
                       <>
                         <button
                           type="button"
                           data-focusable="true"
                           data-tv-osd-first="true"
+                          onClick={() => {
+                            wakeTvOsd();
+                            onPrevChannel();
+                          }}
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950"
+                        >
+                          ▲ Canal ant.
+                        </button>
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          onClick={() => {
+                            wakeTvOsd();
+                            onNextChannel();
+                          }}
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950"
+                        >
+                          ▼ Sig. canal
+                        </button>
+                      </>
+                    )}
+
+                    {fuenteActiva && esReproductorHtml5 && (
+                      <>
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          data-tv-osd-first={!zappingMode ? "true" : undefined}
                           onClick={togglePlayPause}
-                          className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-white px-4 py-2.5 text-xs font-bold text-zinc-950"
+                          className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-xs font-bold ${
+                            zappingMode
+                              ? "border border-white/20 bg-[#141A24] text-white"
+                              : "bg-white text-zinc-950"
+                          }`}
                         >
                           {reproduciendo ? (
                             <Pause className="h-4 w-4" />
@@ -1282,7 +1360,7 @@ export default function StreamModal({
                           type="button"
                           data-focusable="true"
                           onClick={toggleMute}
-                          className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2.5 text-xs font-semibold text-white"
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2 text-xs font-semibold text-white"
                         >
                           {silenciado ? (
                             <VolumeX className="h-4 w-4" />
@@ -1296,7 +1374,7 @@ export default function StreamModal({
                             type="button"
                             data-focusable="true"
                             onClick={cycleQualityLevel}
-                            className="inline-flex cursor-pointer items-center whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2.5 text-xs font-semibold text-white tabular-nums"
+                            className="inline-flex min-h-[44px] cursor-pointer items-center whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2 text-xs font-semibold text-white tabular-nums"
                           >
                             Calidad:{" "}
                             {nivelCalidad === -1
@@ -1309,14 +1387,16 @@ export default function StreamModal({
                     )}
 
                     {(fuentesFiltradas.length > 1 ||
-                      (evento.esCanalTv && (onPrevChannel || onNextChannel))) && (
+                      (!zappingMode &&
+                        evento.esCanalTv &&
+                        (onPrevChannel || onNextChannel))) && (
                       <>
                         <button
                           type="button"
                           data-focusable="true"
-                          data-tv-osd-first={!esReproductorHtml5 ? "true" : undefined}
+                          data-tv-osd-first={!zappingMode && !esReproductorHtml5 ? "true" : undefined}
                           onClick={irAnteriorFuenteOCanal}
-                          className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2.5 text-xs font-semibold text-white"
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2 text-xs font-semibold text-white"
                         >
                           <ChevronLeft className="h-4 w-4" />
                           {fuentesFiltradas.length > 1 ? "Srv Ant." : "Canal Ant."}
@@ -1325,7 +1405,7 @@ export default function StreamModal({
                           type="button"
                           data-focusable="true"
                           onClick={irSiguienteFuenteOCanal}
-                          className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2.5 text-xs font-semibold text-white"
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2 text-xs font-semibold text-white"
                         >
                           {fuentesFiltradas.length > 1 ? "Sig. Servidor" : "Sig. Canal"}
                           <ChevronRight className="h-4 w-4" />
@@ -1337,7 +1417,7 @@ export default function StreamModal({
                       type="button"
                       data-focusable="true"
                       onClick={toggleFullscreen}
-                      className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2.5 text-xs font-semibold text-white"
+                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2 text-xs font-semibold text-white"
                     >
                       {enPantallaCompleta ? (
                         <Minimize2 className="h-4 w-4" />
@@ -1351,18 +1431,18 @@ export default function StreamModal({
                       type="button"
                       data-focusable="true"
                       onClick={handleClose}
-                      className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-red-400/35 bg-red-500/20 px-3.5 py-2.5 text-xs font-bold text-red-100"
+                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-red-400/35 bg-red-500/20 px-4 py-2 text-xs font-bold text-red-100"
                     >
                       <X className="h-4 w-4" />
-                      Cerrar
+                      {zappingMode ? "Salir canales" : "Cerrar"}
                     </button>
                   </div>
                 </div>
               )}
           </div>
 
-          {/* HTML5 Player Controls & Active Server Bar */}
-          {fuenteActiva && (
+          {/* HTML5 Player Controls & Active Server Bar (oculto en zapping fullscreen) */}
+          {!zappingMode && fuenteActiva && (
             <div className="mt-3 space-y-3 border-b border-white/8 pb-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
@@ -1614,7 +1694,7 @@ export default function StreamModal({
           )}
 
           {/* Extracted Servers Switcher */}
-          {fuentesFiltradas.length > 0 && (
+          {!zappingMode && fuentesFiltradas.length > 0 && (
             <div className="mt-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-zinc-300">

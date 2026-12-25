@@ -196,6 +196,11 @@ const ALLOWED_HOSTS = [
   "6f972d29.wurl.com",
   "rpn.bozztv.com",
   "especial7tv.gestec-video.com",
+  "cdn-redge.media",
+  "d2qh3gh0k5vp3v.cloudfront.net",
+  "shd-gcp-live.edgenextcdn.net",
+  "cdn.live.easybroadcast.io",
+  "edge13.vedge.infomaniak.com",
   "blogssimo.blogspot.com",
   "dai.google.com",
 ];

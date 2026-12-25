@@ -73,7 +73,120 @@ const BEIN_XTRA_ARABIC_CHANNELS = [
   },
 ];
 
+const MOROCCO_HOME_CHANNELS = [
+  {
+    id: "tv-2m-ma",
+    nombre: "2M Maroc FHD",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/2m/index.m3u8",
+    backupM3u8Urls: [
+      {
+        url: "https://r.eu.cdn-redge.media/livehls/oeu/mt/live/2m_monde/live.livx/playlist.m3u8",
+        label: "2M Monde HD (Respaldo)",
+        forceFullProxy: true,
+      },
+      {
+        url: "https://d2qh3gh0k5vp3v.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-n6pess5lwbghr/2M_ES.m3u8",
+        label: "2M Monde +1 (Respaldo)",
+        forceFullProxy: true,
+      },
+    ],
+  },
+  {
+    id: "tv-mbc5-ma",
+    nombre: "MBC 5 Maroc FHD",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "1080p",
+    tipo: "hls",
+    referer: "https://shahid.mbc.net/",
+    m3u8Url:
+      "https://shd-gcp-live.edgenextcdn.net/live/bitmovin-mbc-5/ee6b000cee0629411b666ab26cb13e9b/index.m3u8",
+  },
+  {
+    id: "tv-medi1-ar-ma",
+    nombre: "Medi1 TV Arabic FHD",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://cdn.live.easybroadcast.io/abr_corp/83_medi1tv-arabic_g90v4ec/playlist.m3u8",
+  },
+  {
+    id: "tv-medi1-maghreb-ma",
+    nombre: "Medi1 TV Maghreb FHD",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://cdn.live.easybroadcast.io/abr_corp/83_medi1tv-maghreb_jnbspmg/playlist.m3u8",
+  },
+  {
+    id: "tv-medi1-afrique-ma",
+    nombre: "Medi1 TV Afrique FHD",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://cdn.live.easybroadcast.io/abr_corp/83_medi1tv-afrique_tm7tu45/playlist.m3u8",
+  },
+  {
+    id: "tv-tele-maroc-ma",
+    nombre: "Tele Maroc FHD",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/tele_maroc/index.m3u8",
+  },
+  {
+    id: "tv-tamazight-ma",
+    nombre: "Tamazight TV",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "576p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/tamazight/index.m3u8",
+  },
+  {
+    id: "tv-aflam-ma",
+    nombre: "Aflam TV Maroc",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "720p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/aflam/index.m3u8",
+  },
+  {
+    id: "tv-laayoune-ma",
+    nombre: "Laayoune TV",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "720p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/laayoune/index.m3u8",
+  },
+  {
+    id: "tv-chada-ma",
+    nombre: "Chada TV HD",
+    idioma: "AR",
+    categoria: "Marruecos TV",
+    calidad: "720p",
+    tipo: "hls",
+    m3u8Url: "https://edge13.vedge.infomaniak.com/livecast/ik:chadatv/manifest.m3u8",
+  },
+];
+
 export const TV_CHANNELS_24_7 = [
+  ...MOROCCO_HOME_CHANNELS,
   {
     id: "tv-dazn-1-es",
     nombre: "DAZN 1 España FHD",
@@ -698,26 +811,43 @@ async function resolveBeinTunnel(canal, options = {}) {
   return [...hlsSources, ...iframeSources, ...backupSources];
 }
 
+export const TV_CHANNELS_ZAPPING_ORDER = [
+  ...MOROCCO_HOME_CHANNELS,
+  ...BEIN_ARABIC_CHANNELS,
+  ...BEIN_XTRA_ARABIC_CHANNELS,
+  ...TV_CHANNELS_24_7.filter(
+    (c) =>
+      !MOROCCO_HOME_CHANNELS.some((m) => m.id === c.id) &&
+      !BEIN_ARABIC_CHANNELS.some((b) => b.id === c.id) &&
+      !BEIN_XTRA_ARABIC_CHANNELS.some((x) => x.id === c.id)
+  ),
+];
+
 export async function resolverCanalTv24(canal, options = {}) {
   if (!canal) return [];
   if (canal.tipo === "hls" && canal.m3u8Url) {
-    const needsFull = Boolean(canal.forceFullProxy || /^http:\/\//i.test(canal.m3u8Url));
-    return [
-      {
-        proveedorId: canal.id,
-        proveedor: "Canales TV 24/7",
-        canal: canal.nombre,
+    const entries = [
+      { url: canal.m3u8Url, label: canal.nombre, forceFullProxy: canal.forceFullProxy },
+      ...(canal.backupM3u8Urls || []),
+    ];
+    return entries.map((entry, idx) => {
+      const needsFull = Boolean(entry.forceFullProxy || /^http:\/\//i.test(entry.url));
+      const ref = entry.referer ?? canal.referer ?? entry.url;
+      return {
+        proveedorId: idx === 0 ? canal.id : `${canal.id}-bk-${idx}`,
+        proveedor: idx === 0 ? "Canales TV 24/7" : "Canales TV · Respaldo",
+        canal: entry.label || canal.nombre,
         tipo: "hls",
-        url: `${buildHlsUrl(canal.m3u8Url, canal.m3u8Url)}${needsFull ? "&full=1" : ""}`,
-        rawUrl: canal.m3u8Url,
-        referer: canal.m3u8Url,
+        url: `${buildHlsUrl(entry.url, ref)}${needsFull ? "&full=1" : ""}`,
+        rawUrl: entry.url,
+        referer: ref,
         forceFullProxy: needsFull,
         calidad: canal.calidad || "1080p",
         idioma: canal.idioma || "ES",
         verificado: true,
         exacto: true,
-      },
-    ];
+      };
+    });
   }
 
   if (canal.tipo === "bein-tunnel") {
