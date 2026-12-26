@@ -3,8 +3,11 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  Crown,
   ExternalLink,
+  KeyRound,
   Loader2,
+  Lock,
   Maximize2,
   Minimize2,
   Pause,
@@ -22,6 +25,13 @@ import { getWorkerOrigin, isLowResourceDevice } from "../utils/network.js";
 import { detectTvUserAgent, updateModalHandlers } from "../utils/tv-nav.js";
 
 const FAILOVER_TIMEOUT_MS = 5000;
+
+function formatMmSs(totalSeconds) {
+  const sec = Math.max(0, Math.trunc(Number(totalSeconds) || 0));
+  const m = String(Math.floor(sec / 60)).padStart(2, "0");
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
 
 function normalizarHlsRelativa(url, fullMode = false) {
   if (!url) return "";
@@ -83,12 +93,19 @@ export default function StreamModal({
   zappingMode = false,
   channelNumber = 0,
   channelTotal = 0,
+  hasUnlimitedAccess = true,
+  tierLabel = "Gratis",
+  freeRemainingSec = 600,
+  freeCooldownLeftSec = 0,
+  onOpenAccount,
+  onOpenVipCode,
   onPrevChannel = null,
   onNextChannel = null,
   onRejectedHost,
   onClose,
   onRetry,
 }) {
+  const isFreeLocked = !hasUnlimitedAccess && freeCooldownLeftSec > 0;
   const [idiomaActivo, setIdiomaActivo] = useState("ALL");
   const [indiceActivo, setIndiceActivo] = useState(0);
   const [hlsError, setHlsError] = useState("");
@@ -126,6 +143,8 @@ export default function StreamModal({
   const silenciadoManualRef = useRef(false);
   const pausedAtRef = useRef(0);
   const activeHlsUrlRef = useRef("");
+  const everConfirmedRef = useRef(false);
+  const autoCycleCountRef = useRef(0);
 
   const limpiarWatchdog = useCallback(() => {
     if (watchdogRef.current) {
@@ -257,6 +276,8 @@ export default function StreamModal({
     setStreamClass("");
     reproduciendoIntentRef.current = true;
     pausedAtRef.current = 0;
+    everConfirmedRef.current = false;
+    autoCycleCountRef.current = 0;
     setReproduciendo(true);
     setReproduciendoConfirmado(false);
     setFallidos(new Set());
@@ -282,6 +303,13 @@ export default function StreamModal({
     };
   }, [evento, liberarRecursosMedia]);
 
+  // Cortar inmediatamente vídeo/HLS/iframe al alcanzar el límite gratuito de 10 minutos
+  useEffect(() => {
+    if (isFreeLocked) {
+      liberarRecursosMedia();
+    }
+  }, [isFreeLocked, liberarRecursosMedia]);
+
   const conteoIdiomas = useMemo(() => {
     const counts = { ALL: fuentes.length, ES: 0, AR: 0, EN: 0 };
     for (const f of fuentes) {
@@ -303,6 +331,8 @@ export default function StreamModal({
     setReproduciendoConfirmado(false);
     setFallidos(new Set());
     setPromotedHls(null);
+    everConfirmedRef.current = false;
+    autoCycleCountRef.current = 0;
   }, [idiomaActivo]);
 
   useEffect(() => {
@@ -381,12 +411,35 @@ export default function StreamModal({
           setHlsError("");
           setReproduciendoConfirmado(false);
           setIndiceActivo(nextIdx);
-        } else {
-          setAutoSkipAviso("");
-          setHlsError(
-            "Los servidores HTML5 probados no respondieron desde esta red. Cambia de idioma o abre una fuente alternativa."
-          );
+          return nextSet;
         }
+
+        // Si el canal ya estaba emitiendo en directo y se cortó en mitad de un partido,
+        // reiniciar el ciclo sobre los respaldos en lugar de quedarse bloqueado.
+        if (everConfirmedRef.current && autoCycleCountRef.current < 3 && fuentesFiltradas.length > 0) {
+          autoCycleCountRef.current += 1;
+          const altIdx = fuentesFiltradas.findIndex((_, idx) => idx !== indiceActivo);
+          const destinoIdx = altIdx !== -1 ? altIdx : 0;
+          const destino = fuentesFiltradas[destinoIdx];
+          const nombreDestino =
+            destino.canal && destino.canal !== destino.proveedor
+              ? destino.canal
+              : destino.proveedor;
+          setAutoSkipAviso(`${razon} — reconectando con ${nombreDestino}...`);
+          setHlsError("");
+          setReproduciendoConfirmado(false);
+          if (destinoIdx === indiceActivo) {
+            setReintentoNonce((n) => n + 1);
+          } else {
+            setIndiceActivo(destinoIdx);
+          }
+          return fuentesFiltradas.length > 1 ? new Set([fuenteActiva.url]) : new Set();
+        }
+
+        setAutoSkipAviso("");
+        setHlsError(
+          "Los servidores HTML5 probados no respondieron desde esta red. Cambia de idioma o abre una fuente alternativa."
+        );
         return nextSet;
       });
     },
@@ -413,7 +466,7 @@ export default function StreamModal({
     setNivelCalidad(-1);
     setResolucionEnVivo("");
 
-    if (!evento || !fuenteActiva || !esReproductorHtml5) {
+    if (!evento || !fuenteActiva || !esReproductorHtml5 || isFreeLocked) {
       return undefined;
     }
 
@@ -421,6 +474,11 @@ export default function StreamModal({
     if (!video) return undefined;
 
     let cancelado = false;
+    let hasPlayedHere = false;
+    let lastVideoTime = Number(video.currentTime || 0);
+    let lastProgressAt = Date.now();
+    let softRecoveryTried = false;
+    let softRecoveringMsg = false;
 
     const initialWatchdogMs =
       fuentesFiltradas.length <= 1 ? 9000 : FAILOVER_TIMEOUT_MS;
@@ -435,6 +493,13 @@ export default function StreamModal({
     const marcarReproduciendo = () => {
       if (cancelado) return;
       limpiarWatchdog();
+      hasPlayedHere = true;
+      everConfirmedRef.current = true;
+      autoCycleCountRef.current = 0;
+      lastVideoTime = Number(video.currentTime || 0);
+      lastProgressAt = Date.now();
+      softRecoveryTried = false;
+      softRecoveringMsg = false;
       setReproduciendoConfirmado(true);
       setReproduciendo(!video.paused);
       setHlsError("");
@@ -495,12 +560,73 @@ export default function StreamModal({
       }
     };
 
+    const alTerminarDirecto = () => {
+      if (!cancelado && reproduciendoIntentRef.current) {
+        saltarASiguienteServidor("Emisión interrumpida");
+      }
+    };
+
+    // Monitor anti-cortes continuo: detecta congelaciones en mitad de partido,
+    // intenta reenganchar al borde en directo y salta de respaldo si sigue bloqueado.
+    const antiCorteInterval = setInterval(() => {
+      if (cancelado || !hasPlayedHere) return;
+      if (!reproduciendoIntentRef.current || video.paused) {
+        lastProgressAt = Date.now();
+        lastVideoTime = Number(video.currentTime || 0);
+        return;
+      }
+      const curTime = Number(video.currentTime || 0);
+      if (curTime > lastVideoTime + 0.05) {
+        lastVideoTime = curTime;
+        lastProgressAt = Date.now();
+        softRecoveryTried = false;
+        if (softRecoveringMsg) {
+          softRecoveringMsg = false;
+          setAutoSkipAviso("");
+        }
+        return;
+      }
+
+      const frozenMs = Date.now() - lastProgressAt;
+      if (frozenMs >= 4500 && !softRecoveryTried) {
+        softRecoveryTried = true;
+        softRecoveringMsg = true;
+        setAutoSkipAviso("Estabilizando señal en directo...");
+        if (hlsRef.current) {
+          try {
+            hlsRef.current.startLoad(-1);
+            const livePos = hlsRef.current.liveSyncPosition;
+            if (Number.isFinite(livePos) && livePos > curTime + 1) {
+              video.currentTime = livePos;
+            }
+          } catch {
+            // ignorar
+          }
+        }
+        if (video.seekable && video.seekable.length > 0) {
+          const liveEnd = video.seekable.end(video.seekable.length - 1);
+          if (Number.isFinite(liveEnd) && liveEnd > curTime + 1.2) {
+            try {
+              video.currentTime = Math.max(0, liveEnd - 1.2);
+            } catch {
+              // ignorar
+            }
+          }
+        }
+        intentarPlayDirecto();
+      } else if (frozenMs >= 9500) {
+        clearInterval(antiCorteInterval);
+        saltarASiguienteServidor("Corte detectado en directo");
+      }
+    }, 1500);
+
     video.addEventListener("playing", marcarReproduciendo);
     video.addEventListener("loadeddata", marcarReproduciendo);
     video.addEventListener("pause", marcarPausado);
     video.addEventListener("canplay", intentarPlayAlTenerBuffer);
     video.addEventListener("loadedmetadata", actualizarResolucionVideo);
     video.addEventListener("resize", actualizarResolucionVideo);
+    video.addEventListener("ended", alTerminarDirecto);
 
     if (fuenteActiva.tipo === "html5") {
       activeHlsUrlRef.current = "";
@@ -514,6 +640,7 @@ export default function StreamModal({
       video.addEventListener("error", onError);
       return () => {
         cancelado = true;
+        clearInterval(antiCorteInterval);
         limpiarWatchdog();
         video.removeEventListener("playing", marcarReproduciendo);
         video.removeEventListener("loadeddata", marcarReproduciendo);
@@ -521,6 +648,7 @@ export default function StreamModal({
         video.removeEventListener("canplay", intentarPlayAlTenerBuffer);
         video.removeEventListener("loadedmetadata", actualizarResolucionVideo);
         video.removeEventListener("resize", actualizarResolucionVideo);
+        video.removeEventListener("ended", alTerminarDirecto);
         video.removeEventListener("error", onError);
         video.pause();
         video.removeAttribute("src");
@@ -543,18 +671,26 @@ export default function StreamModal({
             lowLatencyMode: true,
             capLevelToPlayerSize: false,
             startLevel: -1,
-            maxBufferLength: lowMem ? 18 : 30,
-            maxMaxBufferLength: lowMem ? 30 : 60,
+            maxBufferLength: lowMem ? 20 : 34,
+            maxMaxBufferLength: lowMem ? 36 : 64,
             backBufferLength: lowMem ? 15 : 30,
-            manifestLoadingTimeOut: 4500,
-            manifestLoadingMaxRetry: 1,
-            levelLoadingTimeOut: 4500,
-            fragLoadingTimeOut: 4500,
-            fragLoadingMaxRetry: 1,
+            maxBufferHole: 0.8,
+            nudgeOffset: 0.25,
+            nudgeMaxRetry: 5,
+            manifestLoadingTimeOut: 6000,
+            manifestLoadingMaxRetry: 3,
+            manifestLoadingRetryDelay: 600,
+            levelLoadingTimeOut: 6000,
+            levelLoadingMaxRetry: 3,
+            levelLoadingRetryDelay: 600,
+            fragLoadingTimeOut: 6000,
+            fragLoadingMaxRetry: 4,
+            fragLoadingRetryDelay: 600,
           });
           hlsRef.current = hls;
 
           let recoveredMedia = false;
+          let networkRecoveries = 0;
 
           hls.loadSource(streamUrl);
           hls.attachMedia(video);
@@ -610,6 +746,7 @@ export default function StreamModal({
           });
 
           hls.on(Hls.Events.FRAG_BUFFERED, () => {
+            networkRecoveries = 0;
             intentarPlayAlTenerBuffer();
           });
 
@@ -650,6 +787,13 @@ export default function StreamModal({
               }
             }
 
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hasPlayedHere && networkRecoveries < 2) {
+              networkRecoveries += 1;
+              setAutoSkipAviso("Reconexión automática en directo...");
+              hls.startLoad(-1);
+              return;
+            }
+
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
               recoveredMedia = true;
               hls.recoverMediaError();
@@ -686,6 +830,7 @@ export default function StreamModal({
 
     return () => {
       cancelado = true;
+      clearInterval(antiCorteInterval);
       limpiarWatchdog();
       video.removeEventListener("playing", marcarReproduciendo);
       video.removeEventListener("loadeddata", marcarReproduciendo);
@@ -693,6 +838,7 @@ export default function StreamModal({
       video.removeEventListener("canplay", intentarPlayAlTenerBuffer);
       video.removeEventListener("loadedmetadata", actualizarResolucionVideo);
       video.removeEventListener("resize", actualizarResolucionVideo);
+      video.removeEventListener("ended", alTerminarDirecto);
       if (hlsRef.current) {
         try {
           hlsRef.current.destroy();
@@ -715,6 +861,7 @@ export default function StreamModal({
     limpiarWatchdog,
     onRejectedHost,
     saltarASiguienteServidor,
+    isFreeLocked,
   ]);
 
   // Activar proxy de segmentos solo cuando es necesario (orígenes HTTP o sin CORS), si no modo económico
@@ -752,7 +899,7 @@ export default function StreamModal({
     setIframeAviso("");
     setProxyBlockedHost(null);
 
-    if (!evento?.id || !fuenteUrlKey || esReproductorHtml5) {
+    if (!evento?.id || !fuenteUrlKey || esReproductorHtml5 || isFreeLocked) {
       return undefined;
     }
 
@@ -853,6 +1000,7 @@ export default function StreamModal({
     demotedPromotedKeys,
     limpiarIframeTimer,
     onRejectedHost,
+    isFreeLocked,
   ]);
 
   const toggleFullscreen = useCallback(() => {
@@ -1155,16 +1303,45 @@ export default function StreamModal({
               </h2>
             </div>
 
-            <button
-              type="button"
-              data-focusable="true"
-              data-autofocus="true"
-              onClick={handleClose}
-              aria-label="Cerrar reproductor"
-              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-[#141A24] text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
-            >
-              <X className="h-5 w-5" />
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {onOpenAccount && (
+                <button
+                  type="button"
+                  data-focusable="true"
+                  onClick={onOpenAccount}
+                  className={`inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-bold tabular-nums transition-colors ${
+                    hasUnlimitedAccess
+                      ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/25"
+                      : "border-amber-400/35 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20"
+                  }`}
+                >
+                  {hasUnlimitedAccess ? (
+                    <>
+                      <Crown className="h-3.5 w-3.5" />
+                      <span>{tierLabel}</span>
+                    </>
+                  ) : (
+                    <span>
+                      Gratis ·{" "}
+                      {isFreeLocked
+                        ? `Espera ${formatMmSs(freeCooldownLeftSec)}`
+                        : formatMmSs(freeRemainingSec)}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-focusable="true"
+                data-autofocus="true"
+                onClick={handleClose}
+                aria-label="Cerrar reproductor"
+                className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-[#141A24] text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1338,7 +1515,78 @@ export default function StreamModal({
                 BYHACHLAF
               </span>
             )}
-            {cargando && fuentes.length === 0 ? (
+            {zappingMode && !hasUnlimitedAccess && !isFreeLocked && (
+              <div className="pointer-events-none select-none absolute right-4 top-4 z-20 rounded-md border border-amber-400/35 bg-black/75 px-2.5 py-1 font-mono text-xs font-bold text-amber-300 tabular-nums sm:right-6 sm:top-5">
+                Gratis · {formatMmSs(freeRemainingSec)}
+              </div>
+            )}
+            {isFreeLocked ? (
+              <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-[#070A0F]/96 px-6 text-center">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-400/10 text-amber-300">
+                  <Lock className="h-7 w-7" />
+                </div>
+                <div className="max-w-md space-y-1.5">
+                  <h3 className="font-display text-xl font-extrabold text-white sm:text-2xl">
+                    Límite gratuito de 10 minutos alcanzado
+                  </h3>
+                  <p className="text-xs leading-relaxed text-zinc-400 sm:text-sm">
+                    Las cuentas sin suscripción hacen una pausa de 1 minuto cada
+                    10 minutos en partidos y Canales TV.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#10151E] px-6 py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Podrás continuar en
+                  </p>
+                  <p className="mt-0.5 font-mono text-3xl font-extrabold text-amber-400 tabular-nums">
+                    {formatMmSs(freeCooldownLeftSec)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  {onOpenAccount && (
+                    <button
+                      type="button"
+                      data-focusable="true"
+                      onClick={() => {
+                        if (typeof document !== "undefined" && document.fullscreenElement) {
+                          document.exitFullscreen?.().catch(() => {});
+                        }
+                        onOpenAccount();
+                      }}
+                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-extrabold text-zinc-950 transition-colors hover:bg-zinc-200"
+                    >
+                      <Crown className="h-4 w-4" />
+                      Entrar / Cuenta Premium
+                    </button>
+                  )}
+                  {onOpenVipCode && (
+                    <button
+                      type="button"
+                      data-focusable="true"
+                      onClick={() => {
+                        if (typeof document !== "undefined" && document.fullscreenElement) {
+                          document.exitFullscreen?.().catch(() => {});
+                        }
+                        onOpenVipCode();
+                      }}
+                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-emerald-400 px-4 py-2 text-xs font-extrabold text-zinc-950 transition-colors hover:bg-emerald-300"
+                    >
+                      <KeyRound className="h-4 w-4" />
+                      Poner código familiar
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    onClick={handleClose}
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-[#141A24] px-4 py-2 text-xs font-bold text-zinc-200 hover:border-white/30 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                    {zappingMode ? "Salir canales" : "Cerrar"}
+                  </button>
+                </div>
+              </div>
+            ) : cargando && fuentes.length === 0 ? (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
                 <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
                 <div>

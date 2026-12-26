@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   ChevronLeft,
   ChevronRight,
+  Crown,
   ExternalLink,
   Loader2,
   Play,
@@ -9,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Tv,
+  User,
 } from "lucide-react";
 import {
   CATEGORIAS_DEPORTES,
@@ -22,6 +24,19 @@ import {
   TV_CHANNELS_ZAPPING_ORDER,
   resolverCanalTv24,
 } from "./services/tvChannels.js";
+import {
+  FREE_COOLDOWN_SECONDS,
+  FREE_LIMIT_SECONDS,
+  ensureUserProfile,
+  isOwnerAdminUser,
+  readLocalFreeQuota,
+  readStoredVipCode,
+  subscribeAuth,
+  subscribeUserProfile,
+  syncFreeTimerToProfile,
+  verifyVipCodeDirect,
+  writeLocalFreeQuota,
+} from "./services/firebase.js";
 import { applyTopPreconnectHints, fetchProviderRanking } from "./utils/network.js";
 import {
   closeModalFocusTrap,
@@ -37,6 +52,7 @@ import motorsportNightImg from "./assets/images/card_motorsport_night_1796469597
 import basketballCourtImg from "./assets/images/card_basketball_court_1796469597889.jpg";
 
 const StreamModal = lazy(() => import("./components/StreamModal.jsx"));
+const AccountModal = lazy(() => import("./components/AccountModal.jsx"));
 
 const TEAM_PALETTES = [
   ["#0284C7", "#0369A1"],
@@ -395,9 +411,53 @@ export default function App() {
   const [modoCanalesZapping, setModoCanalesZapping] = useState(() => initialCanalesEntry);
   const [limiteEventosVisibles, setLimiteEventosVisibles] = useState(150);
 
+  const [firebaseUser, setFirebaseUser] = useState(null);
+  const [userProfile, setUserProfile] = useState(null);
+  const [vipSession, setVipSession] = useState(() => readStoredVipCode());
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [accountModalTab, setAccountModalTab] = useState("cuenta");
+  const [freeQuota, setFreeQuota] = useState(() => readLocalFreeQuota());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
   const carruselRef = useRef(null);
   const activeFetchCtrlRef = useRef(null);
   const initialCanalesDoneRef = useRef(false);
+  const freeQuotaRef = useRef(freeQuota);
+  freeQuotaRef.current = freeQuota;
+
+  const isOwnerAdmin = useMemo(
+    () => isOwnerAdminUser(firebaseUser, userProfile),
+    [firebaseUser, userProfile]
+  );
+
+  const hasUnlimitedAccess = useMemo(
+    () =>
+      Boolean(
+        isOwnerAdmin || userProfile?.plan === "premium" || vipSession
+      ),
+    [isOwnerAdmin, userProfile?.plan, vipSession]
+  );
+
+  const tierLabel = isOwnerAdmin
+    ? "Propietario"
+    : userProfile?.plan === "premium"
+    ? "Premium"
+    : vipSession
+    ? "VIP Familiar"
+    : "Gratis";
+
+  const freeCooldownLeftSec =
+    !hasUnlimitedAccess && freeQuota.cooldownUntilMs > nowMs
+      ? Math.max(1, Math.ceil((freeQuota.cooldownUntilMs - nowMs) / 1000))
+      : 0;
+
+  const openAccountModal = useCallback((initialTab = "cuenta") => {
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    setAccountModalTab(initialTab);
+    setAccountModalOpen(true);
+  }, []);
 
   useEffect(() => {
     const cleanup = initTvMode();
@@ -415,6 +475,145 @@ export default function App() {
       cleanup();
     };
   }, []);
+
+  useEffect(() => {
+    return subscribeAuth(async (user) => {
+      setFirebaseUser(user || null);
+      if (!user) {
+        setUserProfile(null);
+        return;
+      }
+      try {
+        const profile = await ensureUserProfile(user);
+        if (profile) setUserProfile(profile);
+      } catch {
+        // Error estructurado registrado en handleFirestoreError
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseUser?.uid) return undefined;
+    return subscribeUserProfile(
+      firebaseUser.uid,
+      (profile) => {
+        setUserProfile(profile);
+        if (profile && profile.plan === "free") {
+          setFreeQuota((prev) => {
+            const serverCool = Number(profile.cooldownUntilMs || 0);
+            const serverRem =
+              typeof profile.freeRemainingSec === "number"
+                ? profile.freeRemainingSec
+                : prev.remainingSec;
+            const nextCooldown = Math.max(prev.cooldownUntilMs, serverCool);
+            const nextRemaining =
+              nextCooldown > Date.now()
+                ? FREE_LIMIT_SECONDS
+                : Math.min(prev.remainingSec, serverRem);
+            if (
+              nextCooldown === prev.cooldownUntilMs &&
+              nextRemaining === prev.remainingSec
+            ) {
+              return prev;
+            }
+            writeLocalFreeQuota(nextRemaining, nextCooldown);
+            return { remainingSec: nextRemaining, cooldownUntilMs: nextCooldown };
+          });
+        }
+      },
+      () => {
+        // fallback silencioso si falla una lectura puntual
+      }
+    );
+  }, [firebaseUser?.uid]);
+
+  useEffect(() => {
+    const stored = readStoredVipCode();
+    if (!stored) return undefined;
+    let cancelado = false;
+    verifyVipCodeDirect(stored.code)
+      .then((res) => {
+        if (cancelado) return;
+        if (!res.valid) {
+          setVipSession(null);
+        } else {
+          setVipSession({
+            code: res.code,
+            label: res.label,
+            verifiedAt: stored.verifiedAt || Date.now(),
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (hasUnlimitedAccess) return undefined;
+    const needsTick =
+      freeQuota.cooldownUntilMs > 0 || Boolean(eventoModal);
+    if (!needsTick) return undefined;
+
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      const cur = freeQuotaRef.current;
+
+      if (cur.cooldownUntilMs > 0) {
+        if (now >= cur.cooldownUntilMs) {
+          const resetState = {
+            remainingSec: FREE_LIMIT_SECONDS,
+            cooldownUntilMs: 0,
+          };
+          freeQuotaRef.current = resetState;
+          setFreeQuota(resetState);
+          writeLocalFreeQuota(FREE_LIMIT_SECONDS, 0);
+          if (firebaseUser?.uid) {
+            syncFreeTimerToProfile(firebaseUser.uid, FREE_LIMIT_SECONDS, 0).catch(
+              () => {}
+            );
+          }
+        }
+        return;
+      }
+
+      if (eventoModal && !extrayendoFuentes) {
+        const nextRem = Math.max(0, cur.remainingSec - 1);
+        if (nextRem <= 0) {
+          const until = now + FREE_COOLDOWN_SECONDS * 1000;
+          const lockedState = {
+            remainingSec: FREE_LIMIT_SECONDS,
+            cooldownUntilMs: until,
+          };
+          freeQuotaRef.current = lockedState;
+          setFreeQuota(lockedState);
+          writeLocalFreeQuota(FREE_LIMIT_SECONDS, until);
+          if (firebaseUser?.uid) {
+            syncFreeTimerToProfile(
+              firebaseUser.uid,
+              FREE_LIMIT_SECONDS,
+              until
+            ).catch(() => {});
+          }
+        } else {
+          const nextState = { remainingSec: nextRem, cooldownUntilMs: 0 };
+          freeQuotaRef.current = nextState;
+          setFreeQuota(nextState);
+          writeLocalFreeQuota(nextRem, 0);
+        }
+      }
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [
+    eventoModal,
+    extrayendoFuentes,
+    firebaseUser?.uid,
+    freeQuota.cooldownUntilMs,
+    hasUnlimitedAccess,
+  ]);
 
   useEffect(() => {
     setLimiteEventosVisibles(150);
@@ -572,12 +771,19 @@ export default function App() {
       activeFetchCtrlRef.current.abort();
       activeFetchCtrlRef.current = null;
     }
+    if (!hasUnlimitedAccess && firebaseUser?.uid) {
+      syncFreeTimerToProfile(
+        firebaseUser.uid,
+        freeQuotaRef.current.remainingSec,
+        freeQuotaRef.current.cooldownUntilMs
+      ).catch(() => {});
+    }
     setModoCanalesZapping(false);
     setEventoModal(null);
     setExtrayendoFuentes(false);
     setRejectedHosts([]);
     closeModalFocusTrap({ fromPopstate, exitUrl: "/" });
-  }, []);
+  }, [firebaseUser?.uid, hasUnlimitedAccess]);
 
   const abrirReproductor = useCallback(
     async (evento) => {
@@ -838,8 +1044,38 @@ export default function App() {
             </a>
           </nav>
 
-          {/* Zone 3: TV mode manual toggle + primary action */}
+          {/* Zone 3: Account status + TV mode manual toggle + primary action */}
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              data-focusable="true"
+              onClick={() => openAccountModal("cuenta")}
+              title="Cuenta, acceso Premium, código familiar y panel"
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
+                isOwnerAdmin
+                  ? "border-amber-400/50 bg-amber-400/15 text-amber-300 hover:bg-amber-400/25"
+                  : hasUnlimitedAccess
+                  ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/25"
+                  : "border-white/15 bg-[#121721] text-zinc-200 hover:border-white/30 hover:text-white"
+              }`}
+            >
+              {hasUnlimitedAccess ? (
+                <Crown className="h-3.5 w-3.5" />
+              ) : (
+                <User className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {isOwnerAdmin
+                  ? "Propietario"
+                  : userProfile?.plan === "premium"
+                  ? "Premium"
+                  : vipSession
+                  ? "VIP Familiar"
+                  : firebaseUser
+                  ? "Gratis"
+                  : "Cuenta"}
+              </span>
+            </button>
             <button
               type="button"
               data-focusable="true"
@@ -1448,6 +1684,12 @@ export default function App() {
             zappingMode={modoCanalesZapping && Boolean(eventoModal?.esCanalTv)}
             channelNumber={canalActivoIndex >= 0 ? canalActivoIndex + 1 : 0}
             channelTotal={canalListaActiva.length}
+            hasUnlimitedAccess={hasUnlimitedAccess}
+            tierLabel={tierLabel}
+            freeRemainingSec={freeQuota.remainingSec}
+            freeCooldownLeftSec={freeCooldownLeftSec}
+            onOpenAccount={() => openAccountModal("cuenta")}
+            onOpenVipCode={() => openAccountModal("vip")}
             onPrevChannel={
               eventoModal?.esCanalTv && canalListaActiva.length > 1
                 ? () => navegarCanalTv24(-1)
@@ -1461,6 +1703,25 @@ export default function App() {
             onRejectedHost={registrarHostRechazado}
             onClose={cerrarReproductor}
             onRetry={abrirReproductor}
+          />
+        </Suspense>
+      )}
+
+      {accountModalOpen && (
+        <Suspense fallback={null}>
+          <AccountModal
+            open={accountModalOpen}
+            initialTab={accountModalTab}
+            firebaseUser={firebaseUser}
+            userProfile={userProfile}
+            vipSession={vipSession}
+            isOwnerAdmin={isOwnerAdmin}
+            hasUnlimitedAccess={hasUnlimitedAccess}
+            tierLabel={tierLabel}
+            freeRemainingSec={freeQuota.remainingSec}
+            freeCooldownLeftSec={freeCooldownLeftSec}
+            onVipSessionChange={setVipSession}
+            onClose={() => setAccountModalOpen(false)}
           />
         </Suspense>
       )}

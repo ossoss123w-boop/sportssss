@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Cuenta de usuario registrada con Firebase Auth y estado de suscripción (free o premium).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID de Firebase Authentication.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Nombre de usuario visible o identificador corto.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nombre mostrado en la cuenta.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Correo asociado a la cuenta.",
+          "maxLength": 120
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "premium"],
+          "description": "Nivel de acceso: free (10 min con 1 min de espera) o premium (ilimitado)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin"],
+          "description": "Rol de permisos dentro de la aplicación."
+        },
+        "vipCodeUsed": {
+          "type": "string",
+          "description": "Código exclusivo VIP o familiar utilizado para activar el plan premium.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "freeRemainingSec": {
+          "type": "integer",
+          "description": "Segundos restantes del tramo gratuito actual de 10 minutos (0 a 600)."
+        },
+        "cooldownUntilMs": {
+          "type": "integer",
+          "description": "Marca temporal en milisegundos hasta el fin de la espera de 1 minuto."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación del perfil (timestamp del servidor)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización del perfil (timestamp del servidor)."
+        }
+      },
+      "required": ["uid", "username", "displayName", "email", "plan", "role", "createdAt", "updatedAt"]
+    },
+    "VipCode": {
+      "title": "VipCode",
+      "description": "Código exclusivo del propietario y familiares para desbloquear acceso ilimitado.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Código alfanumérico en mayúsculas.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Etiqueta descriptiva (ej. Propietario, Familia Casa).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Indica si el código está habilitado actualmente."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID del propietario que creó el código.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación del código."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última modificación del código."
+        }
+      },
+      "required": ["code", "label", "active", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Perfiles privados de cuentas de usuario y estado de suscripción."
+    },
+    "/vipCodes/{codeId}": {
+      "schema": {
+        "$ref": "#/entities/VipCode"
+      },
+      "description": "Códigos exclusivos para el propietario y familiares gestionados desde el panel admin."
+    }
+  }
+}

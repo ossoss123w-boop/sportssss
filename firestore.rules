@@ -1,0 +1,142 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Red de seguridad por defecto: denegar todo lo no permitido explícitamente
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Helpers globales reutilizables
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidVipCodeId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 64 && id.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'ohachlaf@inscamidemar.cat' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'email', 'plan', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'displayName', 'email', 'plan', 'role', 'vipCodeUsed', 'freeRemainingSec', 'cooldownUntilMs', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.username is string && data.username.size() >= 2 && data.username.size() <= 40
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.plan in ['free', 'premium']
+        && data.role in ['user', 'admin']
+        && (!('vipCodeUsed' in data) || (data.vipCodeUsed is string && data.vipCodeUsed.size() <= 64 && data.vipCodeUsed.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('freeRemainingSec' in data) || (data.freeRemainingSec is int && data.freeRemainingSec >= 0 && data.freeRemainingSec <= 600))
+        && (!('cooldownUntilMs' in data) || (data.cooldownUntilMs is int && data.cooldownUntilMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVipCode(data) {
+      return data.keys().hasAll(['code', 'label', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'label', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 64 && data.code.matches('^[A-Z0-9_\\-]+$')
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 60
+        && data.active is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 && data.createdBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 3. Colección privada de perfiles de usuario
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().role == 'user' && incoming().plan == 'free' && !('vipCodeUsed' in incoming()))
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'role', 'vipCodeUsed', 'displayName', 'username', 'freeRemainingSec', 'cooldownUntilMs', 'updatedAt'])) ||
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().plan == existing().plan
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'freeRemainingSec', 'cooldownUntilMs', 'updatedAt'])) ||
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().plan == 'premium'
+            && 'vipCodeUsed' in incoming()
+            && isValidVipCodeId(incoming().vipCodeUsed)
+            && exists(/databases/$(database)/documents/vipCodes/$(incoming().vipCodeUsed))
+            && get(/databases/$(database)/documents/vipCodes/$(incoming().vipCodeUsed)).data.active == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'vipCodeUsed', 'freeRemainingSec', 'cooldownUntilMs', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 4. Códigos VIP exclusivos del propietario y familiares
+    match /vipCodes/{codeId} {
+      // Solo consulta por ID exacto (sin permitir listar) para validar código en TV o web
+      allow get: if isValidVipCodeId(codeId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidVipCodeId(codeId)
+        && isValidVipCode(incoming())
+        && incoming().code == codeId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidVipCodeId(codeId)
+        && isValidVipCode(incoming())
+        && incoming().code == existing().code
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'active', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidVipCodeId(codeId);
+    }
+
+    // 5. Admins adicionales (si existen)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list, create, update, delete: if false;
+    }
+  }
+}

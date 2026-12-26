@@ -205,6 +205,13 @@ const ALLOWED_HOSTS = [
   "edge13.vedge.infomaniak.com",
   "blogssimo.blogspot.com",
   "dai.google.com",
+  "yallapro.xyz",
+  "cdn.ylpkooralive.online",
+  "siiir.online",
+  "cuttingfame.net",
+  "la18hd.su",
+  "tutvlive.xyz",
+  "korax90.co",
 ];
 
 /**
