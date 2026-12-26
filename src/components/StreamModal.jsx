@@ -1330,6 +1330,14 @@ export default function StreamModal({
                 : "relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black"
             }
           >
+            {zappingMode && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none select-none absolute left-4 top-4 z-20 font-display text-xl font-extrabold tracking-[0.18em] text-red-600 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] sm:left-6 sm:top-5 sm:text-3xl"
+              >
+                BYHACHLAF
+              </span>
+            )}
             {cargando && fuentes.length === 0 ? (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
                 <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />

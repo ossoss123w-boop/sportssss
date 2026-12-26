@@ -836,12 +836,6 @@ export default function App() {
             >
               Canales TV
             </a>
-            <a
-              href="#proveedores"
-              className="shrink-0 whitespace-nowrap transition-colors hover:text-white"
-            >
-              Proveedores
-            </a>
           </nav>
 
           {/* Zone 3: TV mode manual toggle + primary action */}
@@ -1411,47 +1405,6 @@ export default function App() {
                     <Play className="h-4 w-4 fill-current" />
                   </span>
                 </button>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Section 4: Integrated Providers Directory */}
-        <section
-          id="proveedores"
-          className="border-t border-white/8 bg-[#090D14] py-10"
-        >
-          <div className="mx-auto max-w-7xl px-4 sm:px-6">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-display text-2xl font-bold tracking-tight text-white">
-                Proveedores integrados
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Extracción automática vía /api/proxy y /api/hls
-              </p>
-            </div>
-
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-              {PROVEEDORES.map((prov) => (
-                <a
-                  key={prov.id}
-                  href={prov.origen}
-                  data-focusable="true"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group flex flex-col justify-between rounded-lg border border-white/8 bg-[#10151E] p-3 transition-colors hover:border-white/25"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-bold text-white group-hover:text-amber-400">
-                      {prov.nombre}
-                    </span>
-                    <ExternalLink className="h-3 w-3 shrink-0 text-zinc-500 group-hover:text-zinc-300" />
-                  </div>
-                  <p className="mt-1.5 truncate text-[11px] text-zinc-400">
-                    {prov.deportes.length} deportes ·{" "}
-                    {prov.idiomaDefault || "EN"}
-                  </p>
-                </a>
               ))}
             </div>
           </div>
