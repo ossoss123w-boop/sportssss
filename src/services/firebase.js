@@ -190,8 +190,17 @@ export function subscribeAuth(callback) {
 export async function signInWithGoogle() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
-  const cred = await signInWithPopup(auth, provider);
-  return cred.user;
+  if (typeof window !== "undefined") {
+    window.__bmAuthPopupPendingUntil = Date.now() + 15000;
+  }
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    return cred.user;
+  } finally {
+    if (typeof window !== "undefined") {
+      window.__bmAuthPopupPendingUntil = 0;
+    }
+  }
 }
 
 export async function registerWithAccount({ username, email = "", password }) {

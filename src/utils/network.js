@@ -245,8 +245,20 @@ export function installWindowOpenGuard() {
   const origOpen = typeof window.open === "function" ? window.open.bind(window) : null;
 
   if (origOpen) {
+    const AUTH_POPUP_URL_RE =
+      /^https:\/\/(?:[a-z0-9-]+\.(?:firebaseapp\.com|web\.app)|accounts\.google\.com)\//i;
+
     const guardedOpen = function guardedOpen(url, target, features) {
       const raw = typeof url === "string" ? url.trim() : "";
+      const isPendingAuthBlank =
+        (!raw || raw === "about:blank") &&
+        typeof window.__bmAuthPopupPendingUntil === "number" &&
+        Date.now() <= window.__bmAuthPopupPendingUntil;
+
+      if (isPendingAuthBlank || AUTH_POPUP_URL_RE.test(raw)) {
+        return origOpen(url, target, features);
+      }
+
       if (!raw || GUARD_AD_URL_RE.test(raw)) return null;
       let parsed;
       try {
