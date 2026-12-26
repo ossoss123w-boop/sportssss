@@ -26,13 +26,24 @@ import {
   setDoc,
   updateDoc,
 } from "firebase/firestore";
-import firebaseConfig from "../../firebase-applet-config.json";
+const firebaseConfig = {
+  apiKey: "AIzaSyDonTljvZGgQ_l2SfKFMCwiAJfsRkaiIf4",
+  authDomain: "digi-d4be4.firebaseapp.com",
+  projectId: "digi-d4be4",
+  storageBucket: "digi-d4be4.firebasestorage.app",
+  messagingSenderId: "512427398691",
+  appId: "1:512427398691:web:f410135bb47dc1e0970396",
+  measurementId: "G-QB31ZHEEHL",
+};
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app);
 export const auth = getAuth(app);
 
-export const OWNER_ADMIN_EMAIL = "ohachlaf@inscamidemar.cat";
+export const OWNER_ADMIN_EMAILS = [
+  "ossoss123w@gmail.com",
+  "ohachlaf@inscamidemar.cat",
+];
 export const FREE_LIMIT_SECONDS = 600; // 10 minutos de reproducción gratuita
 export const FREE_COOLDOWN_SECONDS = 60; // 1 minuto de espera tras corte
 export const VIP_CODE_REGEX = /^[A-Z0-9_-]{4,64}$/;
@@ -87,7 +98,7 @@ testConnection();
 export function isOwnerAdminUser(firebaseUser, profile = null) {
   const verifiedOwnerEmail =
     Boolean(firebaseUser?.email) &&
-    firebaseUser.email.toLowerCase() === OWNER_ADMIN_EMAIL &&
+    OWNER_ADMIN_EMAILS.includes(firebaseUser.email.toLowerCase()) &&
     firebaseUser.emailVerified === true;
   return verifiedOwnerEmail || profile?.role === "admin";
 }
@@ -320,7 +331,7 @@ export async function ensureUserProfile(firebaseUser, preferredUsername = "") {
   const displayName = sanitizeDisplayName(firebaseUser.displayName || rawName, username);
   const adminFlag =
     Boolean(firebaseUser.email) &&
-    firebaseUser.email.toLowerCase() === OWNER_ADMIN_EMAIL &&
+    OWNER_ADMIN_EMAILS.includes(firebaseUser.email.toLowerCase()) &&
     firebaseUser.emailVerified === true;
 
   const localQuota = readLocalFreeQuota();

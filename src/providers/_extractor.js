@@ -436,6 +436,7 @@ export async function unwrapUrlToHls(
   const { signal = null, onRejectedHost = null, fallbackOnFail = false } = options;
   const results = [];
   const seen = new Set();
+  let proxyRejectedAtRoot = false;
 
   const walk = async (url, ref, depth = 0) => {
     if (signal?.aborted) return;
@@ -467,7 +468,10 @@ export async function unwrapUrlToHls(
       );
       if (resp.status === 403) {
         const blocked = await inspectProxyForbidden(resp, url, "proxy");
-        if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+        if (blocked?.rejectedHost) {
+          if (depth === 0) proxyRejectedAtRoot = true;
+          onRejectedHost?.(blocked);
+        }
         return;
       }
       if (!resp.ok) return;
@@ -546,6 +550,7 @@ export async function unwrapUrlToHls(
       idioma: providerMeta.idiomaDefault || "EN",
       exacto,
       verificado: false,
+      ...(proxyRejectedAtRoot ? { proxyBlocked: true } : {}),
     });
   }
 

@@ -212,6 +212,25 @@ const ALLOWED_HOSTS = [
   "la18hd.su",
   "tutvlive.xyz",
   "korax90.co",
+  // Rotating Cloudflare Pages players & active embed hosts (AdStrim / FutbolLibre / RojaDirecta)
+  "pages.dev",
+  "darcon.pt",
+  "publicvm.com",
+  "la14hd.com",
+  "la12hd.com",
+  "la10hd.com",
+  "streamtp1.com",
+  "streamtp2.com",
+  "streamtp3.com",
+  "voodc.com",
+  "wigistream.to",
+  "poscitechs.shop",
+  "futbollibre.nu",
+  "pelotalibre.org",
+  "librefutboltv.su",
+  "rojadirectaenvivo.pl",
+  "tarjetarojatv.online",
+  "pelotalibretv.online",
 ];
 
 /**
@@ -541,6 +560,19 @@ function isHostInAllowlist(hostname) {
   for (const rawAllowed of ALLOWED_HOSTS) {
     const allowed = normalizeHostname(rawAllowed);
     if (!allowed) continue;
+    if (allowed.includes("*")) {
+      const regexPattern =
+        "^" +
+        allowed
+          .split("*")
+          .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+          .join("[a-z0-9-]+") +
+        "$";
+      if (new RegExp(regexPattern, "i").test(cleanHost)) {
+        return true;
+      }
+      continue;
+    }
     if (cleanHost === allowed || cleanHost.endsWith(`.${allowed}`)) {
       return true;
     }

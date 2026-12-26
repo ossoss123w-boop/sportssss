@@ -881,7 +881,8 @@ export default function StreamModal({
   const isDaddyLikeEmbed =
     fuenteProvKey === "daddylive" ||
     /dembed\.st|thedaddy\.|dlstreams\./i.test(fuenteRawKey || fuenteUrlKey);
-  const defaultModoEmbed = isDaddyLikeEmbed ? "sandbox" : "proxy";
+  const defaultModoEmbed =
+    isDaddyLikeEmbed || fuenteBase?.proxyBlocked ? "sandbox" : "proxy";
   const modoEmbed =
     modoEmbedOverride && modoEmbedOverride.key === fuenteUrlKey
       ? modoEmbedOverride.mode
@@ -968,9 +969,16 @@ export default function StreamModal({
           fuenteRawKey || fuenteUrlKey
         );
       }
-      const info = { rejectedHost: rejectedHost || "(desconocido)", message };
-      setProxyBlockedHost(info);
-      onRejectedHost?.(info);
+      onRejectedHost?.({ rejectedHost: rejectedHost || "(desconocido)", message });
+      if (modoEmbed === "proxy") {
+        setModoEmbed("sandbox");
+        setProxyBlockedHost(null);
+        setAutoSkipAviso(
+          `Dominio ${rejectedHost || "externo"} sin túnel proxy — cambiando a Anti-Popups...`
+        );
+      } else {
+        setProxyBlockedHost({ rejectedHost: rejectedHost || "(desconocido)", message });
+      }
       limpiarIframeTimer();
       setIframeAviso("");
     };
