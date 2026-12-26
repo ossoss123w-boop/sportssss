@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#112A63" />
+      <stop offset="65%" stop-color="#081020" />
+      <stop offset="100%" stop-color="#070A0F" />
+    </radialGradient>
+    <linearGradient id="blCrest" x1="90" y1="50" x2="430" y2="470" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="45%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#0A2975" />
+    </linearGradient>
+    <mask id="blMaskApp">
+      <rect width="512" height="512" fill="black" />
+      <polygon points="256.00,60.00 457.62,206.49 380.61,443.51 131.39,443.51 54.38,206.49" fill="white" />
+      <polygon points="256.00,198.00 326.38,249.13 299.50,331.87 212.50,331.87 185.62,249.13" fill="black" />
+      <line x1="256" y1="272" x2="398.24" y2="76.22" stroke="black" stroke-width="17" stroke-linecap="butt" />
+      <line x1="256" y1="272" x2="486.16" y2="346.78" stroke="black" stroke-width="17" stroke-linecap="butt" />
+      <line x1="256" y1="272" x2="256.00" y2="514.00" stroke="black" stroke-width="17" stroke-linecap="butt" />
+      <line x1="256" y1="272" x2="25.84" y2="346.78" stroke="black" stroke-width="17" stroke-linecap="butt" />
+      <line x1="256" y1="272" x2="113.76" y2="76.22" stroke="black" stroke-width="17" stroke-linecap="butt" />
+    </mask>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bgGlow)" />
+  <rect width="512" height="512" fill="url(#blCrest)" mask="url(#blMaskApp)" />
+</svg>

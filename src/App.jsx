@@ -1005,9 +1005,13 @@ export default function App() {
             href="#inicio"
             className="flex shrink-0 items-center gap-2.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded border border-white/25 bg-white font-display text-sm font-extrabold tracking-tight text-zinc-950">
-              BM
-            </span>
+            <img
+              src="/app-icon-mark.svg"
+              alt="BYMONTANA"
+              width="34"
+              height="34"
+              className="h-8.5 w-8.5 object-contain drop-shadow-[0_0_8px_rgba(37,99,235,0.55)]"
+            />
             <span className="font-display text-xl font-extrabold tracking-wide text-white">
               BYMONTANA
             </span>
