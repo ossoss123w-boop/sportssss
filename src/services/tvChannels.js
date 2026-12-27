@@ -1,6 +1,7 @@
 import {
   buildHlsUrl,
   buildProxyUrl,
+  extractCleanStreamsOnWorker,
   extractEmbedSourcesFromHtml,
   probeHlsSource,
 } from "../providers/_extractor.js";
@@ -559,6 +560,77 @@ export const TV_CHANNELS_24_7 = [
     tipo: "hls",
     m3u8Url: "https://especial7tv.gestec-video.com/hls/7TVSEVILLA.m3u8",
   },
+  {
+    id: "tv-movistar-deportes-es",
+    nombre: "Movistar Deportes FHD (ACB / Euroliga / Tenis)",
+    idioma: "ES",
+    categoria: "Baloncesto, Tenis y Motor en Español",
+    calidad: "1080p",
+    tipo: "es-multi",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/es/es/unit/movistar_deportes_fhd/index.m3u8",
+    tvf90Slugs: ["mdeportes", "movistardeportes"],
+    daddyId: "522",
+  },
+  {
+    id: "tv-dazn-baloncesto-es",
+    nombre: "DAZN Baloncesto / ACB FHD",
+    idioma: "ES",
+    categoria: "Baloncesto Liga Endesa y Euroliga",
+    calidad: "1080p",
+    tipo: "es-multi",
+    tvf90Slugs: ["daznbaloncesto", "dazn1", "vamos"],
+    daddyId: "445",
+  },
+  {
+    id: "tv-dazn-motogp-es",
+    nombre: "DAZN MotoGP España FHD",
+    idioma: "ES",
+    categoria: "MotoGP y Motor en Español",
+    calidad: "1080p",
+    tipo: "es-multi",
+    tvf90Slugs: ["daznmotogp", "dazn1"],
+    daddyId: "537",
+  },
+  {
+    id: "tv-eurosport-1-es",
+    nombre: "Eurosport 1 España FHD",
+    idioma: "ES",
+    categoria: "UFC, Ciclismo y Tenis en Español",
+    calidad: "1080p",
+    tipo: "es-multi",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/es/es/unit/eurosport_1/index.m3u8",
+    tvf90Slugs: ["eurosport1", "eurosport"],
+    daddyId: "41",
+  },
+  {
+    id: "tv-eurosport-2-es",
+    nombre: "Eurosport 2 España FHD",
+    idioma: "ES",
+    categoria: "UFC, Motor y Polideportivo en Español",
+    calidad: "1080p",
+    tipo: "es-multi",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/es/es/unit/eurosport_2/index.m3u8",
+    tvf90Slugs: ["eurosport2"],
+    daddyId: "42",
+  },
+  {
+    id: "tv-win-sports-es",
+    nombre: "Win Sports+ LATAM FHD",
+    idioma: "ES",
+    categoria: "Fútbol LATAM en Español",
+    calidad: "1080p",
+    tipo: "es-multi",
+    tvf90Slugs: ["winsportsplus", "winsports"],
+  },
+  {
+    id: "tv-claro-sports-es",
+    nombre: "Claro Sports LATAM FHD",
+    idioma: "ES",
+    categoria: "Polideportivo y Fútbol en Español",
+    calidad: "1080p",
+    tipo: "hls",
+    m3u8Url: "https://dai.google.com/linear/hls/event/B2iE6s-8Q2y7W2k0yA5dXg/master.m3u8",
+  },
   ...BEIN_ARABIC_CHANNELS,
   ...BEIN_XTRA_ARABIC_CHANNELS,
   {
@@ -580,6 +652,81 @@ export const TV_CHANNELS_24_7 = [
     tipo: "bein-tunnel",
     slug: "bein-sports-max",
     daddyId: "597",
+  },
+  {
+    id: "tv-arryadia-ma",
+    nombre: "Arryadia Sports FHD (Marruecos)",
+    idioma: "AR",
+    categoria: "Fútbol Marroquí y Baloncesto",
+    calidad: "1080p",
+    tipo: "snrt-easybroadcast",
+    easyBroadcastId: "73_arryadia_k3u7l8d",
+    backupM3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/arryadia/index.m3u8",
+    backupForceFullProxy: true,
+  },
+  {
+    id: "tv-ssc-1-ar",
+    nombre: "SSC Sports 1 FHD (Árabe)",
+    idioma: "AR",
+    categoria: "Saudi Pro League, F1 y Baloncesto",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "ssc-sport-1",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/ar/sa/ssc/ssc_1_fhd/index.m3u8",
+    omxxBackupUrl: "http://edge02.cdn.omxx.net/live/ar/sa/ssc/ssc_1_hd/index.m3u8",
+    splayerFallbacks: ["https://suuiiiii.publicvm.com/splayer/Live1.php"],
+  },
+  {
+    id: "tv-ssc-2-ar",
+    nombre: "SSC Sports 2 FHD (Árabe)",
+    idioma: "AR",
+    categoria: "Saudi Pro League, UFC y Motor",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "ssc-sport-2",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/ar/sa/ssc/ssc_2_fhd/index.m3u8",
+    omxxBackupUrl: "http://edge02.cdn.omxx.net/live/ar/sa/ssc/ssc_2_hd/index.m3u8",
+    splayerFallbacks: ["https://suuiiiii.publicvm.com/splayer/Live2.php"],
+  },
+  {
+    id: "tv-ssc-extra1-ar",
+    nombre: "SSC Extra 1 FHD (Árabe)",
+    idioma: "AR",
+    categoria: "SSC Arabia",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "ssc-extra-1",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/ar/sa/ssc/ssc_extra_1_fhd/index.m3u8",
+  },
+  {
+    id: "tv-adsports-1-ar",
+    nombre: "Abu Dhabi Sports 1 FHD (Árabe)",
+    idioma: "AR",
+    categoria: "Serie A, Copas y Combate",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ae/adsports/ad_sport_1/index.m3u8",
+  },
+  {
+    id: "tv-adsports-2-ar",
+    nombre: "Abu Dhabi Sports 2 FHD (Árabe)",
+    idioma: "AR",
+    categoria: "Fútbol y Polideportivo Árabe",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ae/adsports/ad_sport_2/index.m3u8",
+  },
+  {
+    id: "tv-ontime-1-ar",
+    nombre: "OnTime Sports 1 FHD (Árabe)",
+    idioma: "AR",
+    categoria: "Fútbol Egipcio y Africano",
+    calidad: "1080p",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/eg/ontime/ontime_1/index.m3u8",
   },
   {
     id: "tv-alkass-1-ar",
@@ -887,6 +1034,112 @@ export const TV_CHANNELS_24_7 = [
     tipo: "hls",
     m3u8Url: "https://d3b6q2ou5kp8ke.cloudfront.net/ESPNTheOcho.m3u8",
   },
+  {
+    id: "tv-sky-sports-pl-uk",
+    nombre: "Sky Sports Premier League FHD (UK)",
+    idioma: "EN",
+    categoria: "Premier League UK",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "sky-sports-premier-league",
+    daddyId: "130",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/en/uk/sky/sky_sports_premier_league_fhd/index.m3u8",
+  },
+  {
+    id: "tv-sky-sports-main-uk",
+    nombre: "Sky Sports Main Event FHD (UK)",
+    idioma: "EN",
+    categoria: "UK Sports & Football",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "sky-sports-main-event",
+    daddyId: "38",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/en/uk/sky/sky_sports_main_event_fhd/index.m3u8",
+  },
+  {
+    id: "tv-sky-sports-f1-uk",
+    nombre: "Sky Sports F1 FHD (UK)",
+    idioma: "EN",
+    categoria: "Formula 1 & Motorsport",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "sky-sports-f1",
+    daddyId: "60",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/en/uk/sky/sky_sports_f1_fhd/index.m3u8",
+  },
+  {
+    id: "tv-sky-sports-arena-uk",
+    nombre: "Sky Sports Arena FHD (UK)",
+    idioma: "EN",
+    categoria: "Basketball, Tennis & Darts",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "sky-sports-arena",
+    daddyId: "36",
+  },
+  {
+    id: "tv-tnt-sports-1-uk",
+    nombre: "TNT Sports 1 FHD (Champions / UFC)",
+    idioma: "EN",
+    categoria: "Champions League & UFC UK",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "tnt-sports-1",
+    daddyId: "31",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/en/uk/tnt/tnt_sports_1_fhd/index.m3u8",
+  },
+  {
+    id: "tv-tnt-sports-2-uk",
+    nombre: "TNT Sports 2 FHD (Europa / MotoGP)",
+    idioma: "EN",
+    categoria: "Europa League & Motorsport UK",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "tnt-sports-2",
+    daddyId: "32",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/en/uk/tnt/tnt_sports_2_fhd/index.m3u8",
+  },
+  {
+    id: "tv-premier-sports-uk",
+    nombre: "Premier Sports 1 FHD (LaLiga UK)",
+    idioma: "EN",
+    categoria: "LaLiga & Rugby UK",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "premier-sports-1",
+    daddyId: "451",
+  },
+  {
+    id: "tv-espn-us-en",
+    nombre: "ESPN USA FHD",
+    idioma: "EN",
+    categoria: "NBA, Football, LaLiga & F1 US",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "espn-usa",
+    daddyId: "44",
+    omxxUrl: "http://edge02.cdn.omxx.net/live/en/us/espn/espn_1_fhd/index.m3u8",
+  },
+  {
+    id: "tv-nba-tv-en",
+    nombre: "NBA TV FHD (Basketball US)",
+    idioma: "EN",
+    categoria: "NBA & Basketball",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "nba-tv",
+    daddyId: "404",
+  },
+  {
+    id: "tv-nfl-network-en",
+    nombre: "NFL Network FHD (US)",
+    idioma: "EN",
+    categoria: "NFL & American Football",
+    calidad: "1080p",
+    tipo: "bein-tunnel",
+    slug: "nfl-network",
+    daddyId: "405",
+  },
 ];
 
 async function fetchProxyText(targetUrl, referer, { signal = null, onRejectedHost = null } = {}) {
@@ -905,8 +1158,29 @@ async function fetchProxyText(targetUrl, referer, { signal = null, onRejectedHos
 }
 
 async function resolveSplayerPage(splayerUrl, referer, canal, options = {}) {
+  const idioma = canal.idioma || "AR";
+  const edgePure = await extractCleanStreamsOnWorker(
+    [{ url: splayerUrl, ref: referer, label: canal.nombre, idioma }],
+    BEIN_META,
+    canal.nombre,
+    idioma,
+    true,
+    options
+  );
+  if (edgePure.length > 0) {
+    return {
+      hls: edgePure.map((s) => ({
+        ...s,
+        proveedorId: canal.id,
+        proveedor: idioma === "AR" ? "beIN / Árabe · Vídeo Puro" : "Canal Directo · Vídeo Puro",
+        canal: canal.nombre,
+        idioma,
+      })),
+    };
+  }
+
   const html = await fetchProxyText(splayerUrl, referer, options);
-  if (!html) return { hls: [], iframe: null };
+  if (!html) return { hls: [] };
 
   const found = extractEmbedSourcesFromHtml(html, splayerUrl, BEIN_META, canal.nombre, true);
   const hlsCandidates = found.filter((s) => s.tipo === "hls").slice(0, 2);
@@ -919,75 +1193,34 @@ async function resolveSplayerPage(splayerUrl, referer, canal, options = {}) {
       verifiedHls.push({
         ...probed,
         proveedorId: canal.id,
-        proveedor: "beIN Arabia · Túnel Directo",
+        proveedor: idioma === "AR" ? "beIN / Árabe · Vídeo Puro" : "Canal Directo · Vídeo Puro",
         canal: canal.nombre,
-        idioma: "AR",
+        idioma,
       });
     }
   }
 
-  return {
-    hls: verifiedHls,
-    iframe: {
-      proveedorId: canal.id,
-      proveedor: "beIN Arabia · Túnel Proxy",
-      canal: canal.nombre,
-      tipo: "iframe",
-      url: splayerUrl,
-      rawUrl: splayerUrl,
-      referer,
-      calidad: canal.calidad || "1080p",
-      idioma: "AR",
-      verificado: false,
-      exacto: true,
-    },
-  };
+  return { hls: verifiedHls };
 }
 
 async function resolveDaddyBackupSources(daddyId, label, idioma, options = {}) {
   if (!daddyId || options.signal?.aborted) return [];
-  const results = [];
-  const seen = new Set();
-  const addSrc = (url, referer, suffix) => {
-    if (!url || seen.has(url)) return;
-    seen.add(url);
-    results.push({
-      proveedorId: "daddylive",
-      proveedor: `DaddyLive HD (${suffix})`,
-      canal: `${label} · ${suffix}`,
-      tipo: "iframe",
-      url,
-      rawUrl: url,
-      referer,
-      calidad: "1080p",
-      idioma,
-      verificado: true,
-      exacto: true,
-    });
-  };
+  // Nunca emitir iframes rotos tipo dembed.st: extraer exclusivamente flujos .m3u8 verificados en el Edge
+  const mirrorTargets = [
+    { url: `https://thedaddy.pk/stream/stream-${daddyId}.php`, ref: "https://thedaddy.pk/", label, idioma },
+    { url: `https://dlstreams.pk/stream/stream-${daddyId}.php`, ref: "https://thedaddy.pk/", label, idioma },
+    { url: `https://thedaddy.li/stream/stream-${daddyId}.php`, ref: "https://thedaddy.li/", label, idioma },
+  ].sort(() => Math.random() - 0.5);
 
-  // Respaldo principal dembed.st + mirror dlstreams.pk
-  const dembedUrl = `https://dembed.st/premiumtv/daddy.php?id=${daddyId}`;
-  const dlstreamsUrl = `https://dlstreams.pk/stream/stream-${daddyId}.php`;
-  const watchUrl = `https://thedaddy.pk/watch.php?id=${daddyId}`;
-
-  addSrc(dembedUrl, dlstreamsUrl, "Respaldo 1");
-  addSrc(dlstreamsUrl, watchUrl, "Respaldo 2");
-
-  // Comprobar watch.php por si apunta a un servidor distinto actualizado
-  const watchHtml = await fetchProxyText(watchUrl, "https://thedaddy.pk/", options);
-  if (watchHtml) {
-    const m = watchHtml.match(/<iframe[^>]+src=["']([^"']+)["']/i);
-    if (m && m[1]) {
-      try {
-        const resolved = new URL(m[1], watchUrl).toString();
-        addSrc(resolved, watchUrl, "Respaldo 3");
-      } catch {
-        // mantener respaldos base
-      }
-    }
-  }
-  return results;
+  const extracted = await extractCleanStreamsOnWorker(
+    mirrorTargets,
+    { id: `daddy-${daddyId}`, nombre: label, origen: "https://thedaddy.pk", idiomaDefault: idioma },
+    label,
+    idioma,
+    true,
+    options
+  );
+  return extracted;
 }
 
 async function resolveTvf90StreamSources(slugs = [], label, idioma, options = {}) {
@@ -997,63 +1230,35 @@ async function resolveTvf90StreamSources(slugs = [], label, idioma, options = {}
 
   for (const slug of slugs.slice(0, 2)) {
     for (const ep of endpoints) {
-      candidates.push(`https://tvf90.com/${ep}?stream=${encodeURIComponent(slug)}`);
-    }
-  }
-
-  const fetched = await Promise.allSettled(
-    candidates.map(async (pageUrl) => {
-      const html = await fetchProxyText(pageUrl, "https://pelotalibretotal.org/", options);
-      if (!html) return [];
-      const found = extractEmbedSourcesFromHtml(
-        html,
-        pageUrl,
-        { id: "tvf90", nombre: "Fútbol HD · Directo", origen: "https://tvf90.com", idiomaDefault: idioma },
+      candidates.push({
+        url: `https://tvf90.com/${ep}?stream=${encodeURIComponent(slug)}`,
+        ref: "https://pelotalibretotal.org/",
         label,
-        true
-      );
-      return found.filter((s) => s.tipo === "hls");
-    })
-  );
-
-  const hlsList = [];
-  const seen = new Set();
-  for (const res of fetched) {
-    if (res.status !== "fulfilled") continue;
-    for (const s of res.value) {
-      const key = s.rawUrl || s.url;
-      if (key && !seen.has(key)) {
-        seen.add(key);
-        hlsList.push(s);
-      }
-    }
-  }
-
-  if (hlsList.length === 0) return [];
-
-  const probed = await Promise.allSettled(
-    hlsList.slice(0, 3).map((src) => probeHlsSource(src, options))
-  );
-  const verified = [];
-  for (const p of probed) {
-    if (p.status === "fulfilled" && p.value?.verificado) {
-      verified.push({
-        ...p.value,
-        proveedor: "Fútbol HD · HTML5 Directo",
-        canal: label,
         idioma,
-        exacto: true,
       });
     }
+    candidates.push({
+      url: `https://streamtp10.com/global1.php?stream=${encodeURIComponent(slug)}`,
+      ref: "https://pelotalibretotal.org/",
+      label,
+      idioma,
+    });
   }
-  return verified;
+
+  return extractCleanStreamsOnWorker(
+    candidates.slice(0, 6),
+    { id: "tvf90", nombre: "Señal Española · HTML5 Directo", origen: "https://tvf90.com", idiomaDefault: idioma },
+    label,
+    idioma,
+    true,
+    options
+  );
 }
 
 async function resolveBeinTunnel(canal, options = {}) {
   const { signal = null, onRejectedHost = null } = options;
   const idioma = canal.idioma || "AR";
   const hlsSources = [];
-  const iframeSources = [];
   const seenUrls = new Set();
 
   const pushUnique = (targetList, item) => {
@@ -1185,11 +1390,8 @@ async function resolveBeinTunnel(canal, options = {}) {
 
   for (const res of resolvedList) {
     if (res.status !== "fulfilled" || !res.value) continue;
-    for (const h of res.value.hls) {
+    for (const h of res.value.hls || []) {
       pushUnique(hlsSources, { ...h, idioma });
-    }
-    if (res.value.iframe) {
-      pushUnique(iframeSources, { ...res.value.iframe, idioma });
     }
   }
 
@@ -1198,17 +1400,16 @@ async function resolveBeinTunnel(canal, options = {}) {
       ? daddyBackupsRes.value
       : [];
   for (const b of backupSources) {
-    seenUrls.add(b.rawUrl || b.url);
+    pushUnique(hlsSources, { ...b, idioma });
   }
 
-  return [...hlsSources, ...iframeSources, ...backupSources];
+  return hlsSources;
 }
 
 async function resolveSpanishMulti(canal, options = {}) {
   const { signal = null, onRejectedHost = null } = options;
   const idioma = canal.idioma || "ES";
   const hlsSources = [];
-  const iframeSources = [];
   const seenUrls = new Set();
 
   const pushUnique = (targetList, item) => {
@@ -1292,27 +1493,25 @@ async function resolveSpanishMulti(canal, options = {}) {
 
   if (daddyRes?.status === "fulfilled" && Array.isArray(daddyRes.value)) {
     for (const b of daddyRes.value) {
-      pushUnique(iframeSources, b);
+      pushUnique(hlsSources, { ...b, idioma });
     }
   }
 
-  if (canal.footunderUrl) {
-    pushUnique(iframeSources, {
-      proveedorId: `${canal.id}-footunder`,
-      proveedor: "FootUnder · Respaldo ES",
-      canal: `${canal.nombre} · Respaldo Web`,
-      tipo: "iframe",
-      url: canal.footunderUrl,
-      rawUrl: canal.footunderUrl,
-      referer: "https://www.tarjetarojatv.center/",
-      calidad: canal.calidad || "1080p",
+  if (canal.footunderUrl && hlsSources.length === 0) {
+    const footExtracted = await extractCleanStreamsOnWorker(
+      [{ url: canal.footunderUrl, ref: "https://www.tarjetarojatv.center/", label: canal.nombre, idioma }],
+      { id: `${canal.id}-foot`, nombre: canal.nombre, origen: "https://footunder.online", idiomaDefault: idioma },
+      canal.nombre,
       idioma,
-      verificado: true,
-      exacto: true,
-    });
+      true,
+      options
+    );
+    for (const s of footExtracted) {
+      pushUnique(hlsSources, { ...s, idioma });
+    }
   }
 
-  return [...hlsSources, ...iframeSources];
+  return hlsSources;
 }
 
 export const TV_CHANNELS_ZAPPING_ORDER = [
@@ -1374,20 +1573,6 @@ async function resolveSnrtEasyBroadcast(canal, options = {}) {
       exacto: true,
     });
   }
-
-  sources.push({
-    proveedorId: `${canal.id}-iframe`,
-    proveedor: "SNRT Player Oficial",
-    canal: `${canal.nombre} · Web`,
-    tipo: "iframe",
-    url: playerUrl,
-    rawUrl: playerUrl,
-    referer: "https://snrtlive.ma/",
-    calidad: canal.calidad || "1080p",
-    idioma: canal.idioma || "AR",
-    verificado: false,
-    exacto: true,
-  });
 
   return sources;
 }

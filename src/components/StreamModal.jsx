@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  Check,
   ChevronLeft,
   ChevronRight,
   Crown,
-  ExternalLink,
   KeyRound,
   Loader2,
   Lock,
@@ -15,16 +15,17 @@ import {
   Play,
   Radio,
   RefreshCw,
+  Settings,
   Tv,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
-import { PROVEEDORES, porDeporte } from "../providers/index.js";
-import { getWorkerOrigin, isLowResourceDevice } from "../utils/network.js";
+import { resolveLanguageBroadcasters } from "../providers/index.js";
+import { isLowResourceDevice } from "../utils/network.js";
 import { detectTvUserAgent, updateModalHandlers } from "../utils/tv-nav.js";
 
-const FAILOVER_TIMEOUT_MS = 5000;
+const FAILOVER_TIMEOUT_MS = 5500;
 
 function formatMmSs(totalSeconds) {
   const sec = Math.max(0, Math.trunc(Number(totalSeconds) || 0));
@@ -45,28 +46,6 @@ function normalizarHlsRelativa(url, fullMode = false) {
   return base;
 }
 
-function buildHlsProxyUrl(rawStreamUrl, referer = "") {
-  if (!rawStreamUrl || !/^https?:\/\//i.test(rawStreamUrl)) return "";
-  const refParam = referer ? `&ref=${encodeURIComponent(referer)}` : "";
-  return `/api/hls?url=${encodeURIComponent(rawStreamUrl)}${refParam}`;
-}
-
-function buildSafeProxyEmbedUrl(fuente) {
-  const raw = fuente?.rawUrl || fuente?.url || "";
-  if (!/^https?:\/\//i.test(raw)) return null;
-  try {
-    const parsed = new URL(raw);
-    if (typeof window !== "undefined" && parsed.origin === window.location.origin) {
-      return null;
-    }
-    return `/api/proxy?url=${encodeURIComponent(raw)}&ref=${encodeURIComponent(
-      fuente?.referer || ""
-    )}&embed=1`;
-  } catch {
-    return null;
-  }
-}
-
 function normalizarIdioma(code = "EN") {
   const upper = String(code || "EN").toUpperCase();
   if (upper === "ES" || upper === "AR" || upper === "EN") return upper;
@@ -76,11 +55,11 @@ function normalizarIdioma(code = "EN") {
 function formatearIdioma(code = "EN") {
   switch (normalizarIdioma(code)) {
     case "AR":
-      return "Árabe (AR)";
+      return "Árabe";
     case "ES":
-      return "Español (ES)";
+      return "Español";
     default:
-      return "Inglés (EN)";
+      return "Inglés";
   }
 }
 
@@ -109,8 +88,7 @@ export default function StreamModal({
   const [indiceActivo, setIndiceActivo] = useState(0);
   const [hlsError, setHlsError] = useState("");
   const [autoSkipAviso, setAutoSkipAviso] = useState("");
-  const [iframeAviso, setIframeAviso] = useState("");
-  const [hlsFullMode, setHlsFullMode] = useState(false); // Siempre desactivado por defecto
+  const [hlsFullMode, setHlsFullMode] = useState(false);
   const [streamClass, setStreamClass] = useState("");
   const [reintentoNonce, setReintentoNonce] = useState(0);
   const [reproduciendo, setReproduciendo] = useState(true);
@@ -119,22 +97,19 @@ export default function StreamModal({
   const [fallidos, setFallidos] = useState(() => new Set());
   const [nivelesCalidad, setNivelesCalidad] = useState([]);
   const [nivelCalidad, setNivelCalidad] = useState(-1);
-  const [modoEmbedOverride, setModoEmbedOverride] = useState(null);
-  const [promotedHls, setPromotedHls] = useState(null);
-  const [demotedPromotedKeys, setDemotedPromotedKeys] = useState(() => new Set());
-  const [iframeReloadKey, setIframeReloadKey] = useState(0);
-  const [iframeCargando, setIframeCargando] = useState(false);
   const [resolucionEnVivo, setResolucionEnVivo] = useState("");
   const [enPantallaCompleta, setEnPantallaCompleta] = useState(false);
   const [tvOsdVisible, setTvOsdVisible] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [extraBroadcasters, setExtraBroadcasters] = useState([]);
+  const [cargandoIdioma, setCargandoIdioma] = useState("");
 
   const playerContainerRef = useRef(null);
   const videoRef = useRef(null);
-  const iframeRef = useRef(null);
   const hlsRef = useRef(null);
   const watchdogRef = useRef(null);
-  const iframeTimerRef = useRef(null);
   const osdTimerRef = useRef(null);
+  const langFetchAbortRef = useRef(null);
   const autoFullscreenDoneRef = useRef(false);
   const lastMousePosRef = useRef({ x: -1, y: -1 });
   const reproduciendoIntentRef = useRef(true);
@@ -144,6 +119,12 @@ export default function StreamModal({
   const activeHlsUrlRef = useRef("");
   const everConfirmedRef = useRef(false);
   const autoCycleCountRef = useRef(0);
+  const broadcasterFetchedLangsRef = useRef(new Set());
+  const fallidosRef = useRef(new Set());
+
+  useEffect(() => {
+    fallidosRef.current = fallidos;
+  }, [fallidos]);
 
   const limpiarWatchdog = useCallback(() => {
     if (watchdogRef.current) {
@@ -152,16 +133,16 @@ export default function StreamModal({
     }
   }, []);
 
-  const limpiarIframeTimer = useCallback(() => {
-    if (iframeTimerRef.current) {
-      clearTimeout(iframeTimerRef.current);
-      iframeTimerRef.current = null;
-    }
-  }, []);
-
   const liberarRecursosMedia = useCallback(() => {
     limpiarWatchdog();
-    limpiarIframeTimer();
+    if (langFetchAbortRef.current) {
+      try {
+        langFetchAbortRef.current.abort();
+      } catch {
+        // ignorar
+      }
+      langFetchAbortRef.current = null;
+    }
     if (hlsRef.current) {
       try {
         hlsRef.current.destroy();
@@ -180,15 +161,7 @@ export default function StreamModal({
         // ignorar
       }
     }
-    const iframe = iframeRef.current;
-    if (iframe) {
-      try {
-        iframe.src = "about:blank";
-      } catch {
-        // ignorar
-      }
-    }
-  }, [limpiarIframeTimer, limpiarWatchdog]);
+  }, [limpiarWatchdog]);
 
   const wakeTvOsd = useCallback(() => {
     setTvOsdVisible(true);
@@ -198,7 +171,7 @@ export default function StreamModal({
     }
     osdTimerRef.current = setTimeout(() => {
       setTvOsdVisible(false);
-    }, zappingMode ? 4000 : 6000);
+    }, zappingMode ? 4000 : 5000);
   }, [zappingMode]);
 
   const handleClose = useCallback(() => {
@@ -250,7 +223,9 @@ export default function StreamModal({
     const html = document.documentElement;
     const body = document.body;
     const active = Boolean(zappingMode);
-    const hideCursor = Boolean(zappingMode && (modoTv || detectTvUserAgent() || !tvOsdVisible));
+    const hideCursor = Boolean(
+      zappingMode && (modoTv || detectTvUserAgent() || (!tvOsdVisible && !settingsOpen))
+    );
     html.classList.toggle("bm-zapping-active", active);
     body.classList.toggle("bm-zapping-active", active);
     html.classList.toggle("bm-zapping-cursor-hidden", hideCursor);
@@ -262,38 +237,37 @@ export default function StreamModal({
       html.classList.remove("bm-zapping-active", "bm-zapping-cursor-hidden");
       body.classList.remove("bm-zapping-active", "bm-zapping-cursor-hidden");
     };
-  }, [modoTv, tvOsdVisible, zappingMode]);
+  }, [modoTv, settingsOpen, tvOsdVisible, zappingMode]);
 
   useEffect(() => {
     setIdiomaActivo("ALL");
     setIndiceActivo(0);
     setHlsError("");
     setAutoSkipAviso("");
-    setIframeAviso("");
     setHlsFullMode(false);
     setStreamClass("");
     reproduciendoIntentRef.current = true;
     pausedAtRef.current = 0;
     everConfirmedRef.current = false;
     autoCycleCountRef.current = 0;
+    broadcasterFetchedLangsRef.current = new Set();
     setReproduciendo(true);
     setReproduciendoConfirmado(false);
+    fallidosRef.current = new Set();
     setFallidos(new Set());
     setNivelesCalidad([]);
     setNivelCalidad(-1);
-    setModoEmbedOverride(null);
-    setPromotedHls(null);
-    setDemotedPromotedKeys(new Set());
     setResolucionEnVivo("");
+    setSettingsOpen(false);
+    setExtraBroadcasters([]);
+    setCargandoIdioma("");
     if (!zappingMode) {
       autoFullscreenDoneRef.current = false;
     }
     wakeTvOsd();
     limpiarWatchdog();
-    limpiarIframeTimer();
-  }, [evento?.id, limpiarIframeTimer, limpiarWatchdog, wakeTvOsd, zappingMode]);
+  }, [evento?.id, limpiarWatchdog, wakeTvOsd, zappingMode]);
 
-  // Limpieza al desmontar (las teclas Escape/Backspace/461/10009 las gestiona tv-nav.js)
   useEffect(() => {
     if (!evento) return undefined;
     return () => {
@@ -301,34 +275,46 @@ export default function StreamModal({
     };
   }, [evento, liberarRecursosMedia]);
 
-  // Cortar inmediatamente vídeo/HLS/iframe al alcanzar el límite gratuito de 10 minutos
   useEffect(() => {
     if (isFreeLocked) {
       liberarRecursosMedia();
     }
   }, [isFreeLocked, liberarRecursosMedia]);
 
+  const fuentesCombinadas = useMemo(() => {
+    const out = [];
+    const seen = new Set();
+    for (const f of [...fuentes, ...extraBroadcasters]) {
+      if (!f || (f.tipo !== "hls" && f.tipo !== "html5")) continue;
+      const key = String(f.rawUrl || f.url || "").trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(f);
+    }
+    return out;
+  }, [extraBroadcasters, fuentes]);
+
   const conteoIdiomas = useMemo(() => {
-    const counts = { ALL: fuentes.length, ES: 0, AR: 0, EN: 0 };
-    for (const f of fuentes) {
+    const counts = { ALL: fuentesCombinadas.length, ES: 0, AR: 0, EN: 0 };
+    for (const f of fuentesCombinadas) {
       const lang = normalizarIdioma(f.idioma);
       counts[lang] += 1;
     }
     return counts;
-  }, [fuentes]);
+  }, [fuentesCombinadas]);
 
   const fuentesFiltradas = useMemo(() => {
-    if (idiomaActivo === "ALL") return fuentes;
-    return fuentes.filter((f) => normalizarIdioma(f.idioma) === idiomaActivo);
-  }, [fuentes, idiomaActivo]);
+    if (idiomaActivo === "ALL") return fuentesCombinadas;
+    return fuentesCombinadas.filter((f) => normalizarIdioma(f.idioma) === idiomaActivo);
+  }, [fuentesCombinadas, idiomaActivo]);
 
   useEffect(() => {
     setIndiceActivo(0);
     setHlsError("");
     setAutoSkipAviso("");
     setReproduciendoConfirmado(false);
+    fallidosRef.current = new Set();
     setFallidos(new Set());
-    setPromotedHls(null);
     everConfirmedRef.current = false;
     autoCycleCountRef.current = 0;
   }, [idiomaActivo]);
@@ -339,114 +325,162 @@ export default function StreamModal({
     }
   }, [fuentesFiltradas.length, indiceActivo]);
 
-  const fuenteBase = fuentesFiltradas[indiceActivo] || null;
-  const fuenteBaseUrl = fuenteBase?.url || "";
-  const activePromoted =
-    promotedHls &&
-    fuenteBase &&
-    promotedHls.forKey === fuenteBaseUrl &&
-    !demotedPromotedKeys.has(`${fuenteBaseUrl}::${promotedHls.streamUrl}`)
-      ? promotedHls
-      : null;
+  const cargarEmisorasIdioma = useCallback(
+    async (langCode) => {
+      if (!evento || evento.esCanalTv || isFreeLocked) return [];
+      const target = langCode === "ALL" ? "ALL" : normalizarIdioma(langCode);
+      if (langFetchAbortRef.current) {
+        try {
+          langFetchAbortRef.current.abort();
+        } catch {
+          // ignorar
+        }
+      }
+      const ctrl = new AbortController();
+      langFetchAbortRef.current = ctrl;
+      broadcasterFetchedLangsRef.current.add(target);
+      setCargandoIdioma(target);
+      try {
+        const res = await resolveLanguageBroadcasters(evento, target, {
+          signal: ctrl.signal,
+          onRejectedHost,
+          limitPerLang: target === "ALL" ? 2 : 4,
+        });
+        if (!ctrl.signal.aborted && Array.isArray(res) && res.length > 0) {
+          setExtraBroadcasters((prev) => {
+            const seen = new Set(prev.map((x) => x.rawUrl || x.url));
+            const next = [...prev];
+            for (const item of res) {
+              const k = item.rawUrl || item.url;
+              if (k && !seen.has(k)) {
+                seen.add(k);
+                next.push(item);
+              }
+            }
+            return next;
+          });
+          setHlsError("");
+        }
+        return res;
+      } catch {
+        return [];
+      } finally {
+        if (!ctrl.signal.aborted) {
+          setCargandoIdioma("");
+        }
+      }
+    },
+    [evento, isFreeLocked, onRejectedHost]
+  );
 
-  const fuenteActiva = useMemo(() => {
-    if (!fuenteBase) return null;
-    if (!activePromoted) return fuenteBase;
-    const hlsUrl = buildHlsProxyUrl(
-      activePromoted.streamUrl,
-      activePromoted.referer || fuenteBase.referer || fuenteBase.rawUrl || ""
-    );
-    if (!hlsUrl) return fuenteBase;
-    return {
-      ...fuenteBase,
-      tipo: "hls",
-      url: hlsUrl,
-      rawUrl: activePromoted.streamUrl,
-      referer: activePromoted.referer || fuenteBase.referer,
-      verificado: true,
-      promotedFromTunnel: true,
-    };
-  }, [activePromoted, fuenteBase]);
+  const seleccionarIdioma = useCallback(
+    (langId) => {
+      setIdiomaActivo(langId);
+      wakeTvOsd();
+      if (
+        !evento?.esCanalTv &&
+        langId !== "ALL" &&
+        (conteoIdiomas[langId] || 0) === 0 &&
+        !broadcasterFetchedLangsRef.current.has(langId)
+      ) {
+        cargarEmisorasIdioma(langId);
+      }
+    },
+    [cargarEmisorasIdioma, conteoIdiomas, evento?.esCanalTv, wakeTvOsd]
+  );
 
-  const esReproductorHtml5 =
-    fuenteActiva &&
-    (fuenteActiva.tipo === "hls" || fuenteActiva.tipo === "html5");
+  const fuenteActiva = fuentesFiltradas[indiceActivo] || null;
+  const fuenteBaseUrl = fuenteActiva?.url || "";
+
+  useEffect(() => {
+    if (fuentesFiltradas.length === 0) return;
+    const current = fuentesFiltradas[indiceActivo];
+    if (current && fallidosRef.current.has(current.url)) {
+      const firstHealthyIdx = fuentesFiltradas.findIndex((s) => !fallidosRef.current.has(s.url));
+      if (firstHealthyIdx !== -1 && firstHealthyIdx !== indiceActivo) {
+        setAutoSkipAviso("");
+        setHlsError("");
+        setIndiceActivo(firstHealthyIdx);
+      }
+    }
+  }, [fuentesFiltradas, indiceActivo]);
 
   const saltarASiguienteServidor = useCallback(
     (razon) => {
       limpiarWatchdog();
       if (!fuenteActiva) return;
 
-      // Si el flujo fue promovido desde Túnel Proxy Pro y falla, regresar suavemente al túnel sin saltar de servidor
-      if (fuenteActiva.promotedFromTunnel && fuenteBase) {
-        const demoteKey = `${fuenteBase.url || ""}::${fuenteActiva.rawUrl || ""}`;
-        setDemotedPromotedKeys((prev) => {
-          const next = new Set(prev);
-          next.add(demoteKey);
-          return next;
-        });
-        setPromotedHls(null);
+      const nextSet = new Set(fallidosRef.current);
+      nextSet.add(fuenteActiva.url);
+      fallidosRef.current = nextSet;
+      setFallidos(nextSet);
+
+      const candidatesIdx = [];
+      for (let i = 0; i < fuentesFiltradas.length; i += 1) {
+        if (i !== indiceActivo && !nextSet.has(fuentesFiltradas[i].url)) {
+          candidatesIdx.push(i);
+        }
+      }
+
+      if (candidatesIdx.length > 0) {
+        // Priorizar streams directos del partido antes que emisoras equivalentes, eligiendo aleatoriamente dentro del mismo bloque para esquivar bloqueos
+        const directPool = candidatesIdx.filter((i) => !fuentesFiltradas[i].esCanalEquivalente);
+        const pool = directPool.length > 0 ? directPool : candidatesIdx;
+        const nextIdx = pool[Math.floor(Math.random() * pool.length)];
+        const destino = fuentesFiltradas[nextIdx];
+        const nombreDestino =
+          destino.canal && destino.canal !== destino.proveedor
+            ? destino.canal
+            : destino.proveedor;
+        setAutoSkipAviso(`${razon} · cambiando a ${nombreDestino}...`);
         setHlsError("");
-        setAutoSkipAviso(`${razon} — usando reproductor del túnel limpio...`);
+        setReproduciendoConfirmado(false);
+        setIndiceActivo(nextIdx);
         return;
       }
 
-      setFallidos((prev) => {
-        const nextSet = new Set(prev);
-        nextSet.add(fuenteActiva.url);
-
-        const nextIdx = fuentesFiltradas.findIndex(
-          (src, idx) => idx !== indiceActivo && !nextSet.has(src.url)
+      const targetLang = idiomaActivo === "ALL" ? "ALL" : normalizarIdioma(idiomaActivo);
+      if (!evento?.esCanalTv && !broadcasterFetchedLangsRef.current.has(targetLang)) {
+        setAutoSkipAviso(
+          `Buscando canales oficiales en ${targetLang === "ALL" ? "ES/AR/EN" : formatearIdioma(targetLang)}...`
         );
+        cargarEmisorasIdioma(targetLang);
+        return;
+      }
 
-        if (nextIdx !== -1) {
-          const destino = fuentesFiltradas[nextIdx];
-          const nombreDestino =
-            destino.canal && destino.canal !== destino.proveedor
-              ? destino.canal
-              : destino.proveedor;
-          setAutoSkipAviso(`${razon} — pasando a ${nombreDestino}...`);
-          setHlsError("");
-          setReproduciendoConfirmado(false);
-          setIndiceActivo(nextIdx);
-          return nextSet;
+      if (everConfirmedRef.current && autoCycleCountRef.current < 3 && fuentesFiltradas.length > 0) {
+        autoCycleCountRef.current += 1;
+        const altIdx = fuentesFiltradas.findIndex((_, idx) => idx !== indiceActivo);
+        const destinoIdx = altIdx !== -1 ? altIdx : 0;
+        const destino = fuentesFiltradas[destinoIdx];
+        const nombreDestino =
+          destino.canal && destino.canal !== destino.proveedor
+            ? destino.canal
+            : destino.proveedor;
+        const resetSet = fuentesFiltradas.length > 1 ? new Set([fuenteActiva.url]) : new Set();
+        fallidosRef.current = resetSet;
+        setFallidos(resetSet);
+        setAutoSkipAviso(`${razon} · reconectando con ${nombreDestino}...`);
+        setHlsError("");
+        setReproduciendoConfirmado(false);
+        if (destinoIdx === indiceActivo) {
+          setReintentoNonce((n) => n + 1);
+        } else {
+          setIndiceActivo(destinoIdx);
         }
+        return;
+      }
 
-        // Si el canal ya estaba emitiendo en directo y se cortó en mitad de un partido,
-        // reiniciar el ciclo sobre los respaldos en lugar de quedarse bloqueado.
-        if (everConfirmedRef.current && autoCycleCountRef.current < 3 && fuentesFiltradas.length > 0) {
-          autoCycleCountRef.current += 1;
-          const altIdx = fuentesFiltradas.findIndex((_, idx) => idx !== indiceActivo);
-          const destinoIdx = altIdx !== -1 ? altIdx : 0;
-          const destino = fuentesFiltradas[destinoIdx];
-          const nombreDestino =
-            destino.canal && destino.canal !== destino.proveedor
-              ? destino.canal
-              : destino.proveedor;
-          setAutoSkipAviso(`${razon} — reconectando con ${nombreDestino}...`);
-          setHlsError("");
-          setReproduciendoConfirmado(false);
-          if (destinoIdx === indiceActivo) {
-            setReintentoNonce((n) => n + 1);
-          } else {
-            setIndiceActivo(destinoIdx);
-          }
-          return fuentesFiltradas.length > 1 ? new Set([fuenteActiva.url]) : new Set();
-        }
-
-        setAutoSkipAviso("");
-        setHlsError(
-          "Los servidores HTML5 probados no respondieron desde esta red. Cambia de idioma o abre una fuente alternativa."
-        );
-        return nextSet;
-      });
+      setAutoSkipAviso("");
+      setHlsError(
+        "Los espejos activos en este idioma están bloqueados temporalmente. Cambia de idioma en Ajustes (⚙️) o reintenta."
+      );
     },
-    [fuenteActiva, fuenteBase, fuentesFiltradas, indiceActivo, limpiarWatchdog]
+    [cargarEmisorasIdioma, evento?.esCanalTv, fuenteActiva, fuentesFiltradas, idiomaActivo, indiceActivo, limpiarWatchdog]
   );
 
   useEffect(() => {
     limpiarWatchdog();
-    limpiarIframeTimer();
     if (hlsRef.current) {
       try {
         hlsRef.current.destroy();
@@ -456,14 +490,13 @@ export default function StreamModal({
       hlsRef.current = null;
     }
     setHlsError("");
-    setIframeAviso("");
     setStreamClass(fuenteActiva?.streamClass || "");
     setReproduciendoConfirmado(false);
     setNivelesCalidad([]);
     setNivelCalidad(-1);
     setResolucionEnVivo("");
 
-    if (!evento || !fuenteActiva || !esReproductorHtml5 || isFreeLocked) {
+    if (!evento || !fuenteActiva || isFreeLocked) {
       return undefined;
     }
 
@@ -480,10 +513,9 @@ export default function StreamModal({
     const initialWatchdogMs =
       fuentesFiltradas.length <= 1 ? 9000 : FAILOVER_TIMEOUT_MS;
 
-    // Watchdog adaptativo: 5s en multi-servidor, 9s en servidor único o tras recibir manifiesto
     watchdogRef.current = setTimeout(() => {
       if (!cancelado) {
-        saltarASiguienteServidor("Servidor lento (sin respuesta de vídeo)");
+        saltarASiguienteServidor("Espejo sin respuesta");
       }
     }, initialWatchdogMs);
 
@@ -563,8 +595,6 @@ export default function StreamModal({
       }
     };
 
-    // Monitor anti-cortes continuo: detecta congelaciones en mitad de partido,
-    // intenta reenganchar al borde en directo y salta de respaldo si sigue bloqueado.
     const antiCorteInterval = setInterval(() => {
       if (cancelado || !hasPlayedHere) return;
       if (!reproduciendoIntentRef.current || video.paused) {
@@ -631,7 +661,7 @@ export default function StreamModal({
       intentarPlayDirecto();
       const onError = () => {
         if (!cancelado) {
-          saltarASiguienteServidor("Error al cargar HTML5");
+          saltarASiguienteServidor("Error en señal directa");
         }
       };
       video.addEventListener("error", onError);
@@ -656,7 +686,6 @@ export default function StreamModal({
     const streamUrl = normalizarHlsRelativa(fuenteActiva.url, hlsFullMode);
     activeHlsUrlRef.current = streamUrl;
 
-    // Carga diferida real de hls.js: no entra en el bundle inicial
     import("hls.js")
       .then((mod) => {
         if (cancelado) return;
@@ -700,11 +729,10 @@ export default function StreamModal({
 
           hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
             if (cancelado) return;
-            // El manifiesto respondió vivo: dar margen real para descargar claves AES-128 y primer segmento
             limpiarWatchdog();
             watchdogRef.current = setTimeout(() => {
               if (!cancelado) {
-                saltarASiguienteServidor("El flujo tardó demasiado en entregar vídeo");
+                saltarASiguienteServidor("El flujo tardó demasiado");
               }
             }, 8000);
             const parsedLevels = Array.isArray(data?.levels)
@@ -758,10 +786,9 @@ export default function StreamModal({
           hls.on(Hls.Events.ERROR, (_, data) => {
             if (cancelado || !data.fatal) return;
 
-            // Mostrar rejectedHost si el Worker rechazó un CDN secundario con 403
             if (data?.response?.code === 403) {
               let rejectedHost = "";
-              let message = "Host bloqueado por ALLOWED_HOSTS (403)";
+              let message = "Host bloqueado (403)";
               try {
                 const rawBody =
                   typeof data.response.data === "string"
@@ -771,27 +798,27 @@ export default function StreamModal({
                 if (parsed?.rejectedHost) rejectedHost = String(parsed.rejectedHost);
                 if (parsed?.error) message = String(parsed.error);
               } catch {
-                // ignorar si el 403 no es JSON del Worker
+                // ignorar si no es JSON
               }
               if (rejectedHost) {
-                console.warn(
-                  `[BYMONTANA][hls] 403 bloqueado — rejectedHost: "${rejectedHost}" (${message})`,
-                  data.response.url || streamUrl
-                );
-                const info = { rejectedHost, message };
-                onRejectedHost?.(info);
+                onRejectedHost?.({ rejectedHost, message });
               }
             }
 
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !hlsFullMode && activeHlsUrlRef.current && !activeHlsUrlRef.current.includes("full=1")) {
+            if (
+              data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+              !hlsFullMode &&
+              activeHlsUrlRef.current &&
+              !activeHlsUrlRef.current.includes("full=1")
+            ) {
               setHlsFullMode(true);
-              setAutoSkipAviso("Optimizando ruta de vídeo...");
+              setAutoSkipAviso("Optimizando ruta sin bloqueos...");
               return;
             }
 
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hasPlayedHere && networkRecoveries < 2) {
               networkRecoveries += 1;
-              setAutoSkipAviso("Reconexión automática en directo...");
+              setAutoSkipAviso("Reconectando señal en directo...");
               hls.startLoad(-1);
               return;
             }
@@ -801,9 +828,10 @@ export default function StreamModal({
               hls.recoverMediaError();
               return;
             }
+
             hls.destroy();
             hlsRef.current = null;
-            saltarASiguienteServidor("Señal no disponible");
+            saltarASiguienteServidor("Señal bloqueada");
           });
           return;
         }
@@ -826,7 +854,7 @@ export default function StreamModal({
       .catch(() => {
         if (!cancelado) {
           limpiarWatchdog();
-          setHlsError("No se pudo cargar el motor HLS.");
+          setHlsError("No se pudo iniciar el motor de vídeo.");
         }
       });
 
@@ -856,179 +884,21 @@ export default function StreamModal({
   }, [
     evento,
     fuenteActiva,
-    esReproductorHtml5,
     hlsFullMode,
     reintentoNonce,
-    limpiarIframeTimer,
     limpiarWatchdog,
     onRejectedHost,
     saltarASiguienteServidor,
     isFreeLocked,
+    fuentesFiltradas.length,
   ]);
 
-  // Activar proxy de segmentos solo cuando es necesario (orígenes HTTP o sin CORS), si no modo económico
   useEffect(() => {
     const needsFull = Boolean(
-      fuenteBase?.forceFullProxy || /^http:\/\//i.test(fuenteBase?.rawUrl || "")
+      fuenteActiva?.forceFullProxy || /^http:\/\//i.test(fuenteActiva?.rawUrl || "")
     );
     setHlsFullMode(needsFull);
-  }, [fuenteBase?.forceFullProxy, fuenteBase?.rawUrl, fuenteBaseUrl, evento?.id]);
-
-  const fuenteUrlKey = fuenteBase?.url || "";
-  const fuenteRawKey = fuenteBase?.rawUrl || "";
-  const fuenteRefererKey = fuenteBase?.referer || "";
-  const fuenteTipoKey = fuenteBase?.tipo || "";
-  const fuenteProvKey = fuenteBase?.proveedorId || "";
-
-  const isNoSandboxEmbed =
-    Boolean(fuenteBase?.noSandbox) ||
-    fuenteProvKey === "daddylive" ||
-    fuenteProvKey === "ppv-st" ||
-    /(?:dembed\.st|thedaddy\.|dlstreams\.|streamer\.st|tvf90\.com|streamtp\d*\.com|futbolenvivo\.cfd|publicvm\.com|ftlly\.com)/i.test(
-      fuenteRawKey || fuenteUrlKey
-    );
-  const canProxyEmbed = Boolean(buildSafeProxyEmbedUrl(fuenteBase));
-  const defaultModoEmbed = fuenteBase?.proxyBlocked
-    ? isNoSandboxEmbed
-      ? "direct"
-      : "sandbox"
-    : canProxyEmbed
-    ? "proxy"
-    : "direct";
-  const rawModoEmbed =
-    modoEmbedOverride && modoEmbedOverride.key === fuenteUrlKey
-      ? modoEmbedOverride.mode
-      : defaultModoEmbed;
-  const modoEmbed =
-    rawModoEmbed === "sandbox" && isNoSandboxEmbed ? "direct" : rawModoEmbed;
-  const setModoEmbed = useCallback(
-    (mode) => {
-      const safeMode = mode === "sandbox" && isNoSandboxEmbed ? "direct" : mode;
-      setModoEmbedOverride({ key: fuenteUrlKey, mode: safeMode });
-    },
-    [fuenteUrlKey, isNoSandboxEmbed]
-  );
-
-  // Timer para embeds iframe y escucha de postMessage (bm:hls-discovered + fallback automático)
-  useEffect(() => {
-    limpiarIframeTimer();
-    setIframeAviso("");
-
-    if (!evento?.id || !fuenteUrlKey || esReproductorHtml5 || isFreeLocked) {
-      setIframeCargando(false);
-      return undefined;
-    }
-
-    setIframeCargando(true);
-    iframeTimerRef.current = setTimeout(() => {
-      setIframeCargando(false);
-      if (fuentesFiltradas.length > 1) {
-        saltarASiguienteServidor("Servidor lento");
-      } else {
-        setIframeAviso("El reproductor tarda más de lo normal. Puedes probar en modo Directo o recargar.");
-      }
-    }, 7500);
-
-    const proxyUrl = buildSafeProxyEmbedUrl({
-      url: fuenteUrlKey,
-      rawUrl: fuenteRawKey,
-      referer: fuenteRefererKey,
-    });
-    let expectedWorkerOrigin = getWorkerOrigin();
-    if (proxyUrl && typeof window !== "undefined") {
-      try {
-        expectedWorkerOrigin = new URL(proxyUrl, window.location.origin).origin;
-      } catch {
-        // conservar getWorkerOrigin()
-      }
-    }
-
-    const onMessage = (ev) => {
-      if (typeof window === "undefined") return;
-      const configuredWorkerOrigin = getWorkerOrigin();
-      const originOk =
-        ev.origin === expectedWorkerOrigin ||
-        ev.origin === configuredWorkerOrigin ||
-        ev.origin === window.location.origin;
-      if (!originOk) return;
-      if (iframeRef.current && ev.source !== iframeRef.current.contentWindow) return;
-      const data = ev.data;
-      if (!data || typeof data !== "object") return;
-
-      if (data.type === "bm:hls-discovered") {
-        const discoveredUrl = String(data.streamUrl || "").trim();
-        if (
-          /^https?:\/\//i.test(discoveredUrl) &&
-          /\.m3u8(?:$|\?|#)/i.test(discoveredUrl) &&
-          !demotedPromotedKeys.has(`${fuenteUrlKey}::${discoveredUrl}`)
-        ) {
-          setPromotedHls({
-            forKey: fuenteUrlKey,
-            streamUrl: discoveredUrl,
-            referer:
-              typeof data.referer === "string" && /^https?:\/\//i.test(data.referer)
-                ? data.referer
-                : fuenteRefererKey || fuenteRawKey || fuenteUrlKey,
-          });
-          setAutoSkipAviso("");
-          setIframeCargando(false);
-          limpiarIframeTimer();
-          setIframeAviso("");
-        }
-        return;
-      }
-
-      if (data.type !== "bm:proxy-blocked") return;
-      const rejectedHost = String(data.rejectedHost || "").trim();
-      const message = String(data.error || "Host bloqueado (403)");
-      if (rejectedHost) {
-        console.warn(
-          `[BYMONTANA][iframe-proxy] 403 — rejectedHost: "${rejectedHost}" (${message})`,
-          fuenteRawKey || fuenteUrlKey
-        );
-      }
-      onRejectedHost?.({ rejectedHost: rejectedHost || "(desconocido)", message });
-      setIframeCargando(false);
-      limpiarIframeTimer();
-      setIframeAviso("");
-      if (fuentesFiltradas.length > 1) {
-        saltarASiguienteServidor("Servidor incompatible con proxy");
-      } else if (modoEmbed === "proxy") {
-        setModoEmbed(isNoSandboxEmbed ? "direct" : "sandbox");
-      }
-    };
-
-    window.addEventListener("message", onMessage);
-
-    const iframeEl = iframeRef.current;
-    return () => {
-      window.removeEventListener("message", onMessage);
-      limpiarIframeTimer();
-      if (iframeEl) {
-        try {
-          iframeEl.src = "about:blank";
-        } catch {
-          // ignorar
-        }
-      }
-    };
-  }, [
-    evento?.id,
-    fuenteUrlKey,
-    fuenteRawKey,
-    fuenteRefererKey,
-    fuenteTipoKey,
-    esReproductorHtml5,
-    modoEmbed,
-    isNoSandboxEmbed,
-    fuentesFiltradas.length,
-    demotedPromotedKeys,
-    limpiarIframeTimer,
-    onRejectedHost,
-    saltarASiguienteServidor,
-    setModoEmbed,
-    isFreeLocked,
-  ]);
+  }, [fuenteActiva?.forceFullProxy, fuenteActiva?.rawUrl, fuenteBaseUrl, evento?.id]);
 
   const toggleFullscreen = useCallback(() => {
     const target = playerContainerRef.current || videoRef.current;
@@ -1041,7 +911,6 @@ export default function StreamModal({
     wakeTvOsd();
   }, [wakeTvOsd]);
 
-  // En Modo TV o Modo Canales, pasar automáticamente a pantalla completa al tener señal lista
   useEffect(() => {
     if ((!modoTv && !zappingMode) || !evento || (!fuenteActiva && !zappingMode) || autoFullscreenDoneRef.current) {
       return;
@@ -1049,9 +918,7 @@ export default function StreamModal({
     autoFullscreenDoneRef.current = true;
     const container = playerContainerRef.current;
     if (container && !document.fullscreenElement && typeof container.requestFullscreen === "function") {
-      container.requestFullscreen().catch(() => {
-        // Algunos navegadores bloquean fullscreen automático si pasó el gesto inicial; en Modo Canales se muestra a pantalla completa CSS 100vw×100vh igualmente
-      });
+      container.requestFullscreen().catch(() => {});
     }
     wakeTvOsd();
   }, [evento, fuenteActiva, modoTv, wakeTvOsd, zappingMode]);
@@ -1166,6 +1033,7 @@ export default function StreamModal({
     wakeTvOsd();
     if (fuentesFiltradas.length > 1) {
       setAutoSkipAviso("");
+      setHlsError("");
       setIndiceActivo((prev) => (prev - 1 + fuentesFiltradas.length) % fuentesFiltradas.length);
       return;
     }
@@ -1178,6 +1046,7 @@ export default function StreamModal({
     wakeTvOsd();
     if (fuentesFiltradas.length > 1) {
       setAutoSkipAviso("");
+      setHlsError("");
       setIndiceActivo((prev) => (prev + 1) % fuentesFiltradas.length);
       return;
     }
@@ -1186,17 +1055,18 @@ export default function StreamModal({
     }
   }, [evento?.esCanalTv, fuentesFiltradas.length, onNextChannel, wakeTvOsd]);
 
-  const cycleQualityLevel = useCallback(() => {
-    if (!hlsRef.current || nivelesCalidad.length === 0) return;
-    const options = [-1, ...nivelesCalidad.map((l) => l.index)];
-    const curPos = options.indexOf(nivelCalidad);
-    const nextVal = options[(curPos + 1) % options.length];
-    setNivelCalidad(nextVal);
-    hlsRef.current.currentLevel = nextVal;
-    wakeTvOsd();
-  }, [nivelCalidad, nivelesCalidad, wakeTvOsd]);
+  const seleccionarCalidad = useCallback(
+    (levelIdx) => {
+      setNivelCalidad(levelIdx);
+      if (hlsRef.current) {
+        hlsRef.current.currentLevel = levelIdx;
+        hlsRef.current.nextLevel = levelIdx;
+      }
+      wakeTvOsd();
+    },
+    [wakeTvOsd]
+  );
 
-  // Conectar botones multimedia, color, zapping Arriba/Abajo y cambio de canal/servidor del mando Smart TV
   useEffect(() => {
     if (!evento) return;
     updateModalHandlers({
@@ -1204,6 +1074,10 @@ export default function StreamModal({
       onPrevChannel,
       onNextChannel,
       onBack: (opts) => {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
         if (typeof document !== "undefined") {
           if (document.pointerLockElement && document.exitPointerLock) {
             try {
@@ -1236,6 +1110,7 @@ export default function StreamModal({
     onNextChannel,
     onPrevChannel,
     restaurarSonidoSiAutoMute,
+    settingsOpen,
     toggleFullscreen,
     toggleMute,
     togglePlayPause,
@@ -1243,33 +1118,11 @@ export default function StreamModal({
     zappingMode,
   ]);
 
-  const servidoresPorIdioma = useMemo(() => {
-    if (!evento || evento.esCanalTv) return { ES: [], AR: [], EN: [] };
-    const compatibles = porDeporte(evento.deporte);
-    const combinar = (lang) => {
-      const primarios = compatibles.filter(
-        (p) => (p.idiomaDefault || "EN") === lang
-      );
-      const extras = PROVEEDORES.filter(
-        (p) =>
-          (p.idiomaDefault || "EN") === lang &&
-          !primarios.some((x) => x.id === p.id)
-      );
-      return [...primarios, ...extras];
-    };
-    return {
-      ES: combinar("ES"),
-      AR: combinar("AR"),
-      EN: combinar("EN"),
-    };
-  }, [evento]);
-
   if (!evento) return null;
 
   const tituloEvento = evento.visitante
     ? `${evento.local} vs ${evento.visitante}`
     : evento.local;
-  const queryEvento = [evento.local, evento.visitante].filter(Boolean).join(" ");
   const enDirecto = evento.estado === "EN DIRECTO";
 
   const togglePip = () => {
@@ -1280,9 +1133,31 @@ export default function StreamModal({
     } else {
       video.requestPictureInPicture?.().catch(() => {});
     }
+    wakeTvOsd();
   };
 
   const channelLabelNum = channelNumber > 0 ? `CH ${String(channelNumber).padStart(2, "0")}` : "";
+  const activeChannelName = fuenteActiva
+    ? fuenteActiva.canal && fuenteActiva.canal !== fuenteActiva.proveedor
+      ? fuenteActiva.canal
+      : fuenteActiva.proveedor
+    : evento.liga;
+  const activeResolutionText = resolucionEnVivo
+    ? `${
+        Number(resolucionEnVivo.split("x")[1] || 0) >= 1080
+          ? "1080p"
+          : Number(resolucionEnVivo.split("x")[1] || 0) >= 720
+          ? "720p"
+          : fuenteActiva?.calidad || "HD"
+      }`
+    : fuenteActiva?.calidad || "HD";
+
+  const showControlsBar =
+    tvOsdVisible ||
+    settingsOpen ||
+    !reproduciendo ||
+    Boolean(hlsError) ||
+    !reproduciendoConfirmado;
 
   return (
     <div
@@ -1304,7 +1179,6 @@ export default function StreamModal({
             : "max-h-[94vh] w-full max-w-5xl rounded-2xl border border-white/10 shadow-2xl"
         }`}
       >
-        {/* Modal Header (oculto en Modo Canales zapping para pantalla completa limpia) */}
         {!zappingMode && (
           <div className="flex items-center justify-between gap-4 border-b border-white/8 px-4 py-3.5 sm:px-6">
             <div className="min-w-0">
@@ -1372,15 +1246,13 @@ export default function StreamModal({
           </div>
         )}
 
-        {/* Scrollable Body */}
         <div className={zappingMode ? "flex-1 overflow-hidden p-0" : "flex-1 overflow-y-auto p-4 sm:p-6"}>
-          {/* Language Selector (3 Idiomas: Español, Árabe, Inglés + Todos) */}
-          {!evento.esCanalTv && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          {!evento.esCanalTv && !zappingMode && (
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
               <div
                 role="group"
                 aria-label="Elegir idioma de transmisión"
-                className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/8 bg-[#10151E] p-1"
+                className="flex flex-wrap items-center gap-1 rounded-lg border border-white/8 bg-[#10151E] p-1"
               >
                 {[
                   { id: "ALL", label: `Todos (${conteoIdiomas.ALL})` },
@@ -1394,8 +1266,8 @@ export default function StreamModal({
                       key={tab.id}
                       type="button"
                       data-focusable="true"
-                      onClick={() => setIdiomaActivo(tab.id)}
-                      className={`cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                      onClick={() => seleccionarIdioma(tab.id)}
+                      className={`min-h-[36px] cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
                         activo
                           ? "bg-white text-zinc-950"
                           : "text-zinc-300 hover:bg-white/5 hover:text-white"
@@ -1413,55 +1285,23 @@ export default function StreamModal({
                   data-focusable="true"
                   onClick={() => onRetry(evento)}
                   disabled={cargando}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
                 >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${cargando ? "animate-spin" : ""}`}
-                  />
-                  Buscar más servidores
+                  <RefreshCw className={`h-3.5 w-3.5 ${cargando ? "animate-spin" : ""}`} />
+                  Actualizar señales
                 </button>
               )}
             </div>
           )}
 
-          {/* Auto-failover / Clean User Fallback Notices (sin ruido técnico) */}
           {autoSkipAviso && (
-            <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-amber-400/25 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-200">
-              <span className="inline-flex items-center gap-2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
-                {autoSkipAviso}
-              </span>
+            <div className="mb-3 flex items-center gap-2 rounded-lg border border-emerald-400/25 bg-emerald-400/10 px-3.5 py-2 text-xs text-emerald-200">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-300" />
+              <span>{autoSkipAviso}</span>
             </div>
           )}
 
-          {iframeAviso && !esReproductorHtml5 && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#10151E] px-3.5 py-2 text-xs text-zinc-200">
-              <span>{iframeAviso}</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {fuentesFiltradas.length > 1 && (
-                  <button
-                    type="button"
-                    data-focusable="true"
-                    onClick={irSiguienteFuenteOCanal}
-                    className="cursor-pointer rounded-md bg-white px-2.5 py-1 font-bold text-zinc-950 hover:bg-zinc-200"
-                  >
-                    Siguiente servidor
-                  </button>
-                )}
-                {modoEmbed !== "direct" && (
-                  <button
-                    type="button"
-                    onClick={() => setModoEmbed("direct")}
-                    className="cursor-pointer rounded-md bg-white/15 px-2.5 py-1 font-semibold text-white hover:bg-white/25"
-                  >
-                    Directo
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* HTML5 + Embed Player Viewport (Fullscreen & Smart TV OSD Dock Container) */}
+          {/* Reproductor Propio 100% HTML5/HLS Limpio Sin Anuncios + Menú Engranaje */}
           <div
             ref={playerContainerRef}
             tabIndex={zappingMode ? -1 : undefined}
@@ -1476,22 +1316,39 @@ export default function StreamModal({
               wakeTvOsd();
             }}
             onPointerDown={restaurarSonidoSiAutoMute}
-            onClick={
-              zappingMode
-                ? (e) => {
-                    restaurarSonidoSiAutoMute();
-                    if (e.target.closest("button")) return;
-                    wakeTvOsd();
-                    if ((modoTv || detectTvUserAgent()) && playerContainerRef.current?.requestPointerLock) {
-                      try {
-                        Promise.resolve(playerContainerRef.current.requestPointerLock()).catch(() => {});
-                      } catch {
-                        // ignorar si el navegador bloquea pointer lock
-                      }
-                    }
+            onClick={(e) => {
+              restaurarSonidoSiAutoMute();
+              if (e.target.closest("button") || e.target.closest('[data-settings-popover="true"]')) {
+                return;
+              }
+              if (settingsOpen) {
+                setSettingsOpen(false);
+                wakeTvOsd();
+                return;
+              }
+              wakeTvOsd();
+              if (zappingMode) {
+                if ((modoTv || detectTvUserAgent()) && playerContainerRef.current?.requestPointerLock) {
+                  try {
+                    Promise.resolve(playerContainerRef.current.requestPointerLock()).catch(() => {});
+                  } catch {
+                    // ignorar
                   }
-                : restaurarSonidoSiAutoMute
-            }
+                }
+                return;
+              }
+              if (fuenteActiva && !hlsError) {
+                togglePlayPause();
+              }
+            }}
+            onDoubleClick={(e) => {
+              if (e.target.closest("button") || e.target.closest('[data-settings-popover="true"]')) {
+                return;
+              }
+              if (!zappingMode && fuenteActiva) {
+                toggleFullscreen();
+              }
+            }}
             className={
               zappingMode
                 ? "relative h-full w-full overflow-hidden bg-black outline-none"
@@ -1511,6 +1368,7 @@ export default function StreamModal({
                 Gratis · {formatMmSs(freeRemainingSec)}
               </div>
             )}
+
             {isFreeLocked ? (
               <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-[#070A0F]/96 px-6 text-center">
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-400/10 text-amber-300">
@@ -1521,8 +1379,7 @@ export default function StreamModal({
                     Límite gratuito de 10 minutos alcanzado
                   </h3>
                   <p className="text-xs leading-relaxed text-zinc-400 sm:text-sm">
-                    Las cuentas sin suscripción hacen una pausa de 1 minuto cada
-                    10 minutos en partidos y Canales TV.
+                    Las cuentas sin suscripción hacen una pausa de 1 minuto cada 10 minutos en partidos y Canales TV.
                   </p>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-[#10151E] px-6 py-3">
@@ -1577,177 +1434,124 @@ export default function StreamModal({
                   </button>
                 </div>
               </div>
-            ) : cargando && fuentes.length === 0 ? (
+            ) : (cargando && fuentesCombinadas.length === 0) || Boolean(cargandoIdioma && fuentesFiltradas.length === 0) ? (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
                 <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
                 <div>
                   <p className="text-sm font-semibold text-white">
                     {zappingMode
                       ? `Sintonizando ${channelLabelNum ? `${channelLabelNum} · ` : ""}${tituloEvento}`
-                      : "Verificando señales exactas para este partido"}
+                      : cargandoIdioma
+                      ? `Cargando emisoras oficiales en ${formatearIdioma(cargandoIdioma)}...`
+                      : "Extrayendo señal de vídeo limpia sin anuncios"}
                   </p>
                   <p className="mt-1 text-xs text-zinc-400">
                     {zappingMode
                       ? "Conectando flujo en directo · Pulsa Arriba o Abajo en el mando para cambiar de canal"
-                      : "Comprobando disponibilidad HTML5 y embeds en Español, Árabe e Inglés..."}
+                      : "Filtrando bloqueos y verificando flujos directos en Español, Árabe e Inglés..."}
                   </p>
                 </div>
               </div>
             ) : fuenteActiva ? (
-              esReproductorHtml5 ? (
-                <>
-                  <video
-                    ref={videoRef}
-                    controls={!zappingMode && !modoTv && !enPantallaCompleta}
-                    tabIndex={zappingMode || modoTv || enPantallaCompleta ? -1 : undefined}
-                    disablePictureInPicture={zappingMode}
-                    playsInline
-                    autoPlay
-                    onPlay={() => setReproduciendo(true)}
-                    onPause={() => setReproduciendo(false)}
-                    className={`h-full w-full bg-black object-contain ${
-                      zappingMode ? "pointer-events-none" : ""
-                    }`}
-                  />
-                  {!reproduciendoConfirmado && !hlsError && (
-                    <div className="pointer-events-none absolute bottom-16 left-3 rounded-md bg-black/80 px-2.5 py-1 text-[11px] font-medium text-zinc-200">
-                      Conectando señal limpia...
-                    </div>
-                  )}
-                  {hlsError && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-center">
-                      <AlertCircle className="h-8 w-8 text-amber-400" />
-                      <p className="max-w-md text-sm text-zinc-200">{hlsError}</p>
-                      <div className="flex flex-wrap justify-center gap-2">
-                        <button
-                          type="button"
-                          data-focusable="true"
-                          onClick={() => {
-                            setFallidos(new Set());
-                            setReintentoNonce((n) => n + 1);
-                          }}
-                          className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          Reintentar
-                        </button>
-                        {idiomaActivo !== "ALL" && conteoIdiomas.EN > 0 && (
+              <>
+                <video
+                  ref={videoRef}
+                  tabIndex={-1}
+                  disablePictureInPicture={zappingMode}
+                  playsInline
+                  autoPlay
+                  onPlay={() => setReproduciendo(true)}
+                  onPause={() => setReproduciendo(false)}
+                  className={`h-full w-full bg-black object-contain ${
+                    zappingMode ? "pointer-events-none" : ""
+                  }`}
+                />
+
+                {!reproduciendoConfirmado && !hlsError && (
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45">
+                    <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
+                    <span className="rounded-md bg-black/80 px-3 py-1 text-xs font-medium text-zinc-200">
+                      Conectando vídeo puro · {activeChannelName}
+                    </span>
+                  </div>
+                )}
+
+                {hlsError && (
+                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/92 p-6 text-center">
+                    <AlertCircle className="h-8 w-8 text-amber-400" />
+                    <p className="max-w-md text-sm text-zinc-200">{hlsError}</p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={() => {
+                          fallidosRef.current = new Set();
+                          setFallidos(new Set());
+                          setHlsError("");
+                          setReintentoNonce((n) => n + 1);
+                        }}
+                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Reintentar espejo
+                      </button>
+                      {!evento.esCanalTv && (
+                        <>
                           <button
                             type="button"
                             data-focusable="true"
-                            onClick={() => setIdiomaActivo("EN")}
-                            className="cursor-pointer rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
+                            onClick={() => cargarEmisorasIdioma(idiomaActivo === "ALL" ? "AR" : idiomaActivo)}
+                            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-emerald-400/35 bg-emerald-400/15 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/25"
                           >
-                            Cambiar a Inglés ({conteoIdiomas.EN})
+                            Buscar emisoras oficiales
                           </button>
-                        )}
-                        <a
-                          href={fuenteActiva.rawUrl || fuenteActiva.url}
-                          data-focusable="true"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
-                        >
-                          Abrir fuente original
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      </div>
+                          <button
+                            type="button"
+                            data-focusable="true"
+                            onClick={() => setSettingsOpen(true)}
+                            className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
+                          >
+                            <Settings className="h-4 w-4" />
+                            Ajustes
+                          </button>
+                        </>
+                      )}
                     </div>
-                  )}
-                </>
-              ) : (
-                <div className="relative h-full w-full bg-black">
-                  <iframe
-                    ref={iframeRef}
-                    key={`${fuenteActiva.url}-${modoEmbed}-${iframeReloadKey}`}
-                    src={
-                      modoEmbed === "proxy" && buildSafeProxyEmbedUrl(fuenteActiva)
-                        ? buildSafeProxyEmbedUrl(fuenteActiva)
-                        : fuenteActiva.url
-                    }
-                    onLoad={() => {
-                      limpiarIframeTimer();
-                      setIframeCargando(false);
-                      try {
-                        const txt = iframeRef.current?.contentDocument?.body?.innerText || "";
-                        if (
-                          /Remove sandbox attributes|Verification failed|Host no permitido/i.test(
-                            txt
-                          )
-                        ) {
-                          if (modoEmbed === "sandbox") {
-                            setModoEmbed("direct");
-                            return;
-                          }
-                          if (fuentesFiltradas.length > 1) {
-                            saltarASiguienteServidor("Cambiando a servidor limpio");
-                          } else if (modoEmbed === "proxy") {
-                            setModoEmbed("direct");
-                          }
-                        }
-                      } catch {
-                        // Cross-origin frame: no inspeccionar
-                      }
-                    }}
-                    title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
-                    tabIndex={zappingMode ? -1 : undefined}
-                    className={`h-full w-full border-0 bg-black ${
-                      zappingMode ? "pointer-events-none" : ""
-                    }`}
-                    {...(modoEmbed === "sandbox" && !isNoSandboxEmbed
-                      ? {
-                          sandbox:
-                            "allow-scripts allow-same-origin allow-forms allow-presentation",
-                        }
-                      : {})}
-                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                    allowFullScreen
-                    referrerPolicy="strict-origin-when-cross-origin"
-                  />
-                  {iframeCargando && (
-                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#070A0F]/85 text-center">
-                      <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
-                      <p className="text-xs font-semibold text-zinc-200">
-                        Extrayendo señal limpia sin anuncios...
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )
+                  </div>
+                )}
+              </>
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
                 <Tv className="h-9 w-9 text-zinc-500" />
                 <div className="max-w-md">
                   <p className="text-sm font-semibold text-white">
-                    {idiomaActivo !== "ALL" && fuentes.length > 0
-                      ? `No hay señales exactas de este partido en ${formatearIdioma(idiomaActivo)}`
-                      : "No se detectaron señales automáticas para este partido todavía"}
+                    {idiomaActivo !== "ALL"
+                      ? `Sin flujo directo en ${formatearIdioma(idiomaActivo)} todavía`
+                      : "Sin flujos de vídeo verificados todavía"}
                   </p>
                   <p className="mt-1 text-xs text-zinc-400">
-                    {idiomaActivo !== "ALL" && conteoIdiomas.EN > 0
-                      ? "Puedes cambiar al instante a Inglés o abrir los servidores del partido abajo."
-                      : "Prueba otro idioma, reintenta la búsqueda o abre uno de los servidores directos de abajo."}
+                    Puedes cargar las emisoras oficiales equivalentes (beIN Sports, Movistar, DAZN, SSC, Sky) o cambiar de idioma en Ajustes.
                   </p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
-                  {idiomaActivo !== "ALL" && conteoIdiomas.EN > 0 && (
+                  {!evento.esCanalTv && idiomaActivo !== "ALL" && (
                     <button
                       type="button"
                       data-focusable="true"
-                      onClick={() => setIdiomaActivo("EN")}
-                      className="cursor-pointer rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
+                      onClick={() => cargarEmisorasIdioma(idiomaActivo)}
+                      className="min-h-[44px] cursor-pointer rounded-lg bg-emerald-400 px-4 py-2 text-xs font-extrabold text-zinc-950 transition-colors hover:bg-emerald-300"
                     >
-                      Cambiar a Inglés ({conteoIdiomas.EN})
+                      Cargar canales en {formatearIdioma(idiomaActivo)}
                     </button>
                   )}
-                  {idiomaActivo !== "ALL" && fuentes.length > 0 && (
+                  {idiomaActivo !== "ALL" && fuentesCombinadas.length > 0 && (
                     <button
                       type="button"
                       data-focusable="true"
-                      onClick={() => setIdiomaActivo("ALL")}
-                      className="cursor-pointer rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
+                      onClick={() => seleccionarIdioma("ALL")}
+                      className="min-h-[44px] cursor-pointer rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
                     >
-                      Ver todos ({fuentes.length})
+                      Ver todos ({fuentesCombinadas.length})
                     </button>
                   )}
                   {onRetry && (
@@ -1755,7 +1559,7 @@ export default function StreamModal({
                       type="button"
                       data-focusable="true"
                       onClick={() => onRetry(evento)}
-                      className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
+                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       Reintentar extracción
@@ -1765,43 +1569,189 @@ export default function StreamModal({
               </div>
             )}
 
-            {/* Barra OSD Smart TV (100% manejable con cruceta y botón OK sin ratón) */}
-            {(zappingMode || ((fuenteActiva) && (modoTv || enPantallaCompleta))) &&
-              (tvOsdVisible || !reproduciendo || hlsError || (cargando && fuentes.length === 0)) && (
-                <div
-                  data-tv-osd="true"
-                  className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-4 pb-4 pt-10 sm:px-6"
-                >
-                  <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 text-xs text-zinc-300">
-                    <div className="flex min-w-0 items-baseline gap-2.5">
+            {/* Menú desplegable del Icono de Engranaje (Idioma · Canal · Calidad) */}
+            {settingsOpen && !isFreeLocked && (
+              <div
+                data-settings-popover="true"
+                onClick={(e) => e.stopPropagation()}
+                className="absolute bottom-16 right-3 z-40 max-h-[75%] w-[min(92vw,340px)] overflow-y-auto rounded-xl border border-white/15 bg-[#0F1520]/95 p-3.5 text-left shadow-2xl backdrop-blur-md sm:right-5 sm:bottom-20"
+              >
+                <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2">
+                  <span className="text-xs font-bold tracking-wide text-white">
+                    Ajustes de emisión
+                  </span>
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    onClick={() => setSettingsOpen(false)}
+                    aria-label="Cerrar ajustes"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-zinc-400 hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {!evento.esCanalTv && (
+                  <div className="mb-3.5">
+                    <p className="mb-1.5 text-[11px] font-semibold text-zinc-400">
+                      Idioma de comentarios
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {[
+                        { id: "ALL", label: "Todos", count: conteoIdiomas.ALL },
+                        { id: "ES", label: "Español", count: conteoIdiomas.ES },
+                        { id: "AR", label: "Árabe", count: conteoIdiomas.AR },
+                        { id: "EN", label: "Inglés", count: conteoIdiomas.EN },
+                      ].map((opt) => {
+                        const active = idiomaActivo === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-focusable="true"
+                            onClick={() => seleccionarIdioma(opt.id)}
+                            className={`flex min-h-[38px] cursor-pointer items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                              active
+                                ? "border-white bg-white text-zinc-950"
+                                : "border-white/10 bg-[#151D2B] text-zinc-200 hover:border-white/25"
+                            }`}
+                          >
+                            <span>{opt.label}</span>
+                            <span className={active ? "text-zinc-700" : "text-zinc-400"}>
+                              {opt.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {nivelesCalidad.length > 0 && (
+                  <div className="mb-3.5">
+                    <p className="mb-1.5 text-[11px] font-semibold text-zinc-400">
+                      Calidad de vídeo
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={() => seleccionarCalidad(-1)}
+                        className={`min-h-[34px] cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                          nivelCalidad === -1
+                            ? "border-emerald-400 bg-emerald-400 text-zinc-950"
+                            : "border-white/10 bg-[#151D2B] text-zinc-200 hover:border-white/25"
+                        }`}
+                      >
+                        Auto
+                      </button>
+                      {nivelesCalidad.map((lvl) => {
+                        const active = nivelCalidad === lvl.index;
+                        return (
+                          <button
+                            key={lvl.index}
+                            type="button"
+                            data-focusable="true"
+                            onClick={() => seleccionarCalidad(lvl.index)}
+                            className={`min-h-[34px] cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold tabular-nums transition-colors ${
+                              active
+                                ? "border-emerald-400 bg-emerald-400 text-zinc-950"
+                                : "border-white/10 bg-[#151D2B] text-zinc-200 hover:border-white/25"
+                            }`}
+                          >
+                            {lvl.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <p className="text-[11px] font-semibold text-zinc-400">
+                      Canal / Espejo ({fuentesFiltradas.length})
+                    </p>
+                    {!evento.esCanalTv && (
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={() =>
+                          cargarEmisorasIdioma(idiomaActivo === "ALL" ? "ALL" : idiomaActivo)
+                        }
+                        disabled={Boolean(cargandoIdioma)}
+                        className="cursor-pointer text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 disabled:opacity-50"
+                      >
+                        {cargandoIdioma ? "Buscando..." : "+ Emisoras oficiales"}
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
+                    {fuentesFiltradas.map((src, idx) => {
+                      const active = idx === indiceActivo;
+                      const label =
+                        src.canal && src.canal !== src.proveedor ? src.canal : src.proveedor;
+                      return (
+                        <button
+                          key={`${src.proveedorId}-${src.url}-${idx}`}
+                          type="button"
+                          data-focusable="true"
+                          onClick={() => {
+                            setAutoSkipAviso("");
+                            setHlsError("");
+                            setIndiceActivo(idx);
+                            setSettingsOpen(false);
+                          }}
+                          className={`flex min-h-[38px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
+                            active
+                              ? "border-white/40 bg-white/15 font-bold text-white"
+                              : "border-white/8 bg-[#151D2B] text-zinc-300 hover:border-white/20 hover:text-white"
+                          }`}
+                        >
+                          <span className="truncate">{label}</span>
+                          <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-zinc-400 tabular-nums">
+                            {src.calidad || "HD"} · {normalizarIdioma(src.idioma)}
+                            {active && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Barra de Controles Propia (Escritorio, Táctil y Smart TV) */}
+            {!isFreeLocked && (fuenteActiva || zappingMode) && showControlsBar && (
+              <div
+                data-tv-osd="true"
+                onClick={(e) => e.stopPropagation()}
+                className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-3 pb-3 pt-10 transition-opacity duration-150 sm:px-5 sm:pb-4"
+              >
+                {(zappingMode || modoTv || enPantallaCompleta) && (
+                  <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2 text-xs text-zinc-300">
+                    <div className="flex min-w-0 items-baseline gap-2">
                       {channelLabelNum && (
                         <span className="shrink-0 font-mono text-sm font-bold text-amber-400 tabular-nums">
                           {channelLabelNum}
                           {channelTotal > 0 ? `/${channelTotal}` : ""}
                         </span>
                       )}
-                      <span className="truncate font-display text-base font-bold text-white sm:text-lg">
+                      <span className="truncate font-display text-sm font-bold text-white sm:text-base">
                         {tituloEvento}
                       </span>
                       <span aria-hidden="true" className="text-zinc-500">
                         ·
                       </span>
                       <span className="hidden truncate text-xs text-zinc-300 sm:inline">
-                        {fuenteActiva
-                          ? fuenteActiva.canal && fuenteActiva.canal !== fuenteActiva.proveedor
-                            ? fuenteActiva.canal
-                            : fuenteActiva.proveedor
-                          : evento.liga}
+                        {activeChannelName}
                       </span>
                     </div>
-                    <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
-                      {zappingMode
-                        ? "▲/▼ o L1/R1 Canal · ◀/▶ Botones · OK/X Pausa-Directo · O/Atrás Salir"
-                        : "Cruceta: mover · OK: elegir · CH±: cambiar señal · Atrás: salir"}
-                    </span>
                   </div>
+                )}
 
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {zappingMode && onPrevChannel && onNextChannel && (
                       <>
                         <button
@@ -1812,9 +1762,9 @@ export default function StreamModal({
                             wakeTvOsd();
                             onPrevChannel();
                           }}
-                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950"
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-zinc-950"
                         >
-                          ▲ Canal ant.
+                          ▲ Ant.
                         </button>
                         <button
                           type="button"
@@ -1823,371 +1773,230 @@ export default function StreamModal({
                             wakeTvOsd();
                             onNextChannel();
                           }}
-                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950"
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-zinc-950"
                         >
-                          ▼ Sig. canal
+                          ▼ Sig.
                         </button>
                       </>
                     )}
 
-                    {fuenteActiva && esReproductorHtml5 && (
+                    {fuenteActiva && (
                       <>
                         <button
                           type="button"
                           data-focusable="true"
                           data-tv-osd-first={!zappingMode ? "true" : undefined}
                           onClick={togglePlayPause}
-                          className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-xs font-bold ${
-                            zappingMode
-                              ? "border border-white/20 bg-[#141A24] text-white"
-                              : "bg-white text-zinc-950"
-                          }`}
+                          aria-label={reproduciendo ? "Pausar" : "Reproducir"}
+                          className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg bg-white/12 text-white transition-colors hover:bg-white/22"
                         >
                           {reproduciendo ? (
-                            <Pause className="h-4 w-4" />
+                            <Pause className="h-5 w-5" />
                           ) : (
-                            <Play className="h-4 w-4 fill-current" />
+                            <Play className="h-5 w-5 fill-current" />
                           )}
-                          {reproduciendo ? "Pausar" : "Reproducir"}
                         </button>
+
                         <button
                           type="button"
                           data-focusable="true"
                           onClick={toggleMute}
-                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2 text-xs font-semibold text-white"
+                          aria-label={silenciado ? "Activar sonido" : "Silenciar"}
+                          className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
                         >
                           {silenciado ? (
-                            <VolumeX className="h-4 w-4" />
+                            <VolumeX className="h-5 w-5" />
                           ) : (
-                            <Volume2 className="h-4 w-4" />
+                            <Volume2 className="h-5 w-5" />
                           )}
-                          {silenciado ? "Sonido" : "Silenciar"}
                         </button>
-                        {nivelesCalidad.length > 0 && (
-                          <button
-                            type="button"
-                            data-focusable="true"
-                            onClick={cycleQualityLevel}
-                            className="inline-flex min-h-[44px] cursor-pointer items-center whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2 text-xs font-semibold text-white tabular-nums"
-                          >
-                            Calidad:{" "}
-                            {nivelCalidad === -1
-                              ? "Auto"
-                              : nivelesCalidad.find((l) => l.index === nivelCalidad)?.label ||
-                                "Auto"}
-                          </button>
-                        )}
                       </>
                     )}
 
                     {(fuentesFiltradas.length > 1 ||
-                      (!zappingMode &&
-                        evento.esCanalTv &&
-                        (onPrevChannel || onNextChannel))) && (
+                      (!zappingMode && evento.esCanalTv && (onPrevChannel || onNextChannel))) && (
                       <>
                         <button
                           type="button"
                           data-focusable="true"
-                          data-tv-osd-first={!zappingMode && !esReproductorHtml5 ? "true" : undefined}
                           onClick={irAnteriorFuenteOCanal}
-                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2 text-xs font-semibold text-white"
+                          aria-label={fuentesFiltradas.length > 1 ? "Espejo anterior" : "Canal anterior"}
+                          className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
                         >
-                          <ChevronLeft className="h-4 w-4" />
-                          {fuentesFiltradas.length > 1 ? "Srv Ant." : "Canal Ant."}
+                          <ChevronLeft className="h-5 w-5" />
                         </button>
                         <button
                           type="button"
                           data-focusable="true"
                           onClick={irSiguienteFuenteOCanal}
-                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2 text-xs font-semibold text-white"
+                          aria-label={fuentesFiltradas.length > 1 ? "Siguiente espejo" : "Siguiente canal"}
+                          className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
                         >
-                          {fuentesFiltradas.length > 1 ? "Sig. Servidor" : "Sig. Canal"}
-                          <ChevronRight className="h-4 w-4" />
+                          <ChevronRight className="h-5 w-5" />
                         </button>
                       </>
+                    )}
+
+                    <div className="hidden items-center gap-2 pl-1 text-xs text-zinc-200 sm:flex">
+                      {enDirecto && (
+                        <span className="inline-flex items-center gap-1 font-bold text-red-400">
+                          <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+                          DIRECTO
+                        </span>
+                      )}
+                      <span className="max-w-[200px] truncate font-medium text-white">
+                        {activeChannelName}
+                      </span>
+                      <span aria-hidden="true" className="text-zinc-500">
+                        ·
+                      </span>
+                      <span className="font-mono font-semibold text-emerald-300 tabular-nums">
+                        {activeResolutionText}
+                      </span>
+                      <span aria-hidden="true" className="text-zinc-500">
+                        ·
+                      </span>
+                      <span className="font-mono text-zinc-300">
+                        {normalizarIdioma(fuenteActiva?.idioma || "EN")}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {fuenteActiva && (
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={() => {
+                          setSettingsOpen((o) => !o);
+                          wakeTvOsd();
+                        }}
+                        aria-expanded={settingsOpen}
+                        aria-label="Ajustes de idioma, canal y calidad"
+                        className={`flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg transition-colors ${
+                          settingsOpen
+                            ? "bg-white text-zinc-950"
+                            : "bg-white/12 text-white hover:bg-white/22"
+                        }`}
+                      >
+                        <Settings className="h-5 w-5" />
+                      </button>
+                    )}
+
+                    {!zappingMode && fuenteActiva && typeof document !== "undefined" && document.pictureInPictureEnabled && (
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={togglePip}
+                        aria-label="Ventana flotante"
+                        className="hidden min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20 sm:flex"
+                      >
+                        <PictureInPicture2 className="h-5 w-5" />
+                      </button>
                     )}
 
                     <button
                       type="button"
                       data-focusable="true"
                       onClick={toggleFullscreen}
-                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-[#141A24] px-3.5 py-2 text-xs font-semibold text-white"
+                      aria-label={enPantallaCompleta ? "Salir de pantalla completa" : "Pantalla completa"}
+                      className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
                     >
                       {enPantallaCompleta ? (
-                        <Minimize2 className="h-4 w-4" />
+                        <Minimize2 className="h-5 w-5" />
                       ) : (
-                        <Maximize2 className="h-4 w-4" />
+                        <Maximize2 className="h-5 w-5" />
                       )}
-                      {enPantallaCompleta ? "Salir pantalla" : "Pantalla completa"}
                     </button>
 
-                    <button
-                      type="button"
-                      data-focusable="true"
-                      onClick={handleClose}
-                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-red-400/35 bg-red-500/20 px-4 py-2 text-xs font-bold text-red-100"
-                    >
-                      <X className="h-4 w-4" />
-                      {zappingMode ? "Salir canales" : "Cerrar"}
-                    </button>
+                    {(zappingMode || modoTv || enPantallaCompleta) && (
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={handleClose}
+                        aria-label="Cerrar reproductor"
+                        className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg border border-red-400/35 bg-red-500/25 text-red-100 hover:bg-red-500/40"
+                      >
+                        <X className="h-5 w-5" />
+                      </button>
+                    )}
                   </div>
                 </div>
-              )}
+              </div>
+            )}
           </div>
 
-          {/* HTML5 Player Controls & Active Server Bar (oculto en zapping fullscreen) */}
+          {/* Resumen limpio de la señal activa fuera de zapping fullscreen */}
           {!zappingMode && fuenteActiva && (
-            <div className="mt-3 space-y-3 border-b border-white/8 pb-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
-                  <span className="font-semibold text-white">
-                    {fuenteActiva.canal && fuenteActiva.canal !== fuenteActiva.proveedor
-                      ? `${fuenteActiva.canal} · ${fuenteActiva.proveedor}`
-                      : fuenteActiva.proveedor}
-                  </span>
-                  <span aria-hidden="true" className="text-zinc-600">
-                    ·
-                  </span>
-                  <span
-                    className={`font-mono uppercase ${
-                      esReproductorHtml5
-                        ? fuenteActiva.verificado
-                          ? "text-emerald-400"
-                          : "text-zinc-300"
-                        : "text-amber-400"
-                    }`}
-                  >
-                    {esReproductorHtml5
-                      ? fuenteActiva.promotedFromTunnel
-                        ? "HTML5 · Túnel Directo"
-                        : fuenteActiva.verificado
-                        ? "HTML5 Verificado"
-                        : "HTML5 / HLS"
-                      : "Embed exacto"}
-                  </span>
-                  <span aria-hidden="true" className="text-zinc-600">
-                    ·
-                  </span>
-                  <span className="font-mono font-bold text-white tabular-nums">
-                    {resolucionEnVivo
-                      ? `${
-                          Number(resolucionEnVivo.split("x")[1] || 0) >= 1080
-                            ? "1080p"
-                            : Number(resolucionEnVivo.split("x")[1] || 0) >= 720
-                            ? "720p"
-                            : fuenteActiva.calidad || "HD"
-                        } (${resolucionEnVivo})`
-                      : fuenteActiva.resolucionExacta
-                      ? `${fuenteActiva.calidad} (${fuenteActiva.resolucionExacta})`
-                      : fuenteActiva.calidad || "720p"}
-                  </span>
-                  <span aria-hidden="true" className="text-zinc-600">
-                    ·
-                  </span>
-                  <span>{formatearIdioma(fuenteActiva.idioma || "EN")}</span>
-                  {streamClass && (
-                    <>
-                      <span aria-hidden="true" className="text-zinc-600">
-                        ·
-                      </span>
-                      <span className="font-mono text-[11px] text-zinc-400">
-                        {streamClass === "C-drm"
-                          ? "DRM"
-                          : streamClass === "B-token"
-                          ? "Token"
-                          : "Directo"}
-                      </span>
-                    </>
-                  )}
-                </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/8 pb-3 text-xs text-zinc-300">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-white">{activeChannelName}</span>
+                <span aria-hidden="true" className="text-zinc-600">
+                  ·
+                </span>
+                <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                  {resolucionEnVivo ? `${activeResolutionText} (${resolucionEnVivo})` : activeResolutionText}
+                </span>
+                <span aria-hidden="true" className="text-zinc-600">
+                  ·
+                </span>
+                <span>{formatearIdioma(fuenteActiva.idioma || "EN")}</span>
+                {streamClass && (
+                  <>
+                    <span aria-hidden="true" className="text-zinc-600">
+                      ·
+                    </span>
+                    <span className="font-mono text-[11px] text-zinc-400">
+                      {streamClass === "C-drm" ? "Protegido" : "Vídeo puro"}
+                    </span>
+                  </>
+                )}
+              </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {esReproductorHtml5 && (
-                    <>
-                      {nivelesCalidad.length > 0 && (
-                        <select
-                          aria-label="Seleccionar calidad de vídeo"
-                          value={nivelCalidad}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            setNivelCalidad(val);
-                            if (hlsRef.current) {
-                              hlsRef.current.currentLevel = val;
-                            }
-                          }}
-                          className="cursor-pointer rounded-lg border border-white/15 bg-[#141A24] px-2.5 py-1.5 text-xs font-semibold text-white tabular-nums outline-none hover:border-white/30"
-                        >
-                          <option value={-1}>Auto</option>
-                          {nivelesCalidad.map((lvl) => (
-                            <option key={lvl.index} value={lvl.index}>
-                              {lvl.label}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        onClick={togglePlayPause}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
-                      >
-                        {reproduciendo ? (
-                          <Pause className="h-3.5 w-3.5" />
-                        ) : (
-                          <Play className="h-3.5 w-3.5" />
-                        )}
-                        {reproduciendo ? "Pausar" : "Reproducir"}
-                      </button>
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        onClick={toggleMute}
-                        aria-label={silenciado ? "Activar sonido" : "Silenciar"}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
-                      >
-                        {silenciado ? (
-                          <VolumeX className="h-3.5 w-3.5" />
-                        ) : (
-                          <Volume2 className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        onClick={togglePip}
-                        aria-label="Modo Picture-in-Picture"
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
-                      >
-                        <PictureInPicture2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        onClick={toggleFullscreen}
-                        aria-label="Pantalla completa"
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
-                      >
-                        <Maximize2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        onClick={() => setReintentoNonce((n) => n + 1)}
-                        className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        Recargar
-                      </button>
-                    </>
-                  )}
-                  {!esReproductorHtml5 && (
-                    <div
-                      role="group"
-                      aria-label="Modo de reproducción"
-                      className="inline-flex items-center rounded-lg border border-white/10 bg-[#10151E] p-0.5"
-                    >
-                      {[
-                        ...(canProxyEmbed
-                          ? [{ id: "proxy", label: "Modo Limpio" }]
-                          : []),
-                        ...(!isNoSandboxEmbed
-                          ? [{ id: "sandbox", label: "Sin Popups" }]
-                          : []),
-                        { id: "direct", label: "Directo" },
-                      ].map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          data-focusable="true"
-                          onClick={() => setModoEmbed(m.id)}
-                          className={`min-h-[36px] cursor-pointer whitespace-nowrap rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
-                            modoEmbed === m.id
-                              ? m.id === "proxy"
-                                ? "bg-emerald-400 text-zinc-950"
-                                : "bg-white text-zinc-950"
-                              : "text-zinc-300 hover:text-white"
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {fuentesFiltradas.length > 1 && (
-                    <button
-                      type="button"
-                      data-focusable="true"
-                      onClick={() => {
-                        setAutoSkipAviso("");
-                        setIndiceActivo(
-                          (prev) => (prev + 1) % fuentesFiltradas.length
-                        );
-                      }}
-                      className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
-                    >
-                      Siguiente servidor
-                    </button>
-                  )}
-                  {!esReproductorHtml5 && (
-                    <button
-                      type="button"
-                      data-focusable="true"
-                      onClick={() => {
-                        setIframeAviso("");
-                        setIframeReloadKey((k) => k + 1);
-                      }}
-                      className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Recargar
-                    </button>
-                  )}
-
-                  <a
-                    href={fuenteActiva.rawUrl || fuenteActiva.url}
+              <div className="flex items-center gap-2">
+                {fuentesFiltradas.length > 1 && (
+                  <button
+                    type="button"
                     data-focusable="true"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
+                    onClick={irSiguienteFuenteOCanal}
+                    className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-white/25 hover:text-white"
                   >
-                    Abrir fuente original
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                </div>
+                    Siguiente espejo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-focusable="true"
+                  onClick={() => setReintentoNonce((n) => n + 1)}
+                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-white/25 hover:text-white"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Recargar
+                </button>
               </div>
             </div>
           )}
 
-          {/* Extracted Servers Switcher */}
+          {/* Selector rápido de canales y espejos verificados debajo del reproductor */}
           {!zappingMode && fuentesFiltradas.length > 0 && (
             <div className="mt-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-zinc-300">
-                  Servidores del partido ({fuentesFiltradas.length})
+                  Canales y espejos sin anuncios ({fuentesFiltradas.length})
                 </h3>
-                {cargando && (
+                {(cargando || cargandoIdioma) && (
                   <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Verificando señales...
+                    Verificando flujos...
                   </span>
                 )}
               </div>
               <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {fuentesFiltradas.map((src, idx) => {
                   const activa = idx === indiceActivo;
-                  const isHtml5 = src.tipo === "hls" || src.tipo === "html5";
                   const estaCaido = fallidos.has(src.url);
                   const labelPrincipal =
-                    src.canal && src.canal !== src.proveedor
-                      ? src.canal
-                      : src.proveedor;
-                  const estadoLabel = estaCaido
-                    ? "Sin respuesta"
-                    : isHtml5
-                    ? src.verificado
-                      ? "HTML5 Verificado"
-                      : "HTML5 / HLS"
-                    : "Embed exacto";
+                    src.canal && src.canal !== src.proveedor ? src.canal : src.proveedor;
 
                   return (
                     <button
@@ -2199,7 +2008,7 @@ export default function StreamModal({
                         setHlsError("");
                         setIndiceActivo(idx);
                       }}
-                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left transition-colors ${
+                      className={`flex min-h-[44px] cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2 text-left transition-colors ${
                         activa
                           ? "border-white bg-white text-zinc-950"
                           : estaCaido
@@ -2208,9 +2017,7 @@ export default function StreamModal({
                       }`}
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-bold">
-                          {labelPrincipal}
-                        </p>
+                        <p className="truncate text-xs font-bold">{labelPrincipal}</p>
                         <p
                           className={`mt-0.5 truncate text-[11px] tabular-nums ${
                             activa
@@ -2220,8 +2027,8 @@ export default function StreamModal({
                               : "text-zinc-400"
                           }`}
                         >
-                          {estadoLabel} · {src.resolucionExacta || src.calidad || "720p"} ·{" "}
-                          {normalizarIdioma(src.idioma)} · {src.proveedor}
+                          {estaCaido ? "Sin respuesta" : src.esCanalEquivalente ? "Emisora oficial" : "Vídeo directo"} ·{" "}
+                          {src.resolucionExacta || src.calidad || "HD"} · {normalizarIdioma(src.idioma)}
                         </p>
                       </div>
                       <span
@@ -2230,61 +2037,14 @@ export default function StreamModal({
                             ? "text-zinc-950"
                             : estaCaido
                             ? "text-red-400/70"
-                            : isHtml5 && src.verificado
-                            ? "text-emerald-400"
-                            : isHtml5
-                            ? "text-zinc-400"
-                            : "text-amber-400"
+                            : "text-emerald-400"
                         }`}
                       >
-                        {src.calidad || `S${idx + 1}`}
+                        {src.calidad || "HD"}
                       </span>
                     </button>
                   );
                 })}
-              </div>
-            </div>
-          )}
-
-          {/* Full Multi-Language Backup Server Directory (ES, AR, EN) */}
-          {!evento.esCanalTv && (
-            <div className="mt-6 space-y-4 border-t border-white/8 pt-5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="text-xs font-semibold text-zinc-300">
-                  Todos los proveedores de respaldo por idioma ({PROVEEDORES.length})
-                </h3>
-                <span className="text-[11px] text-zinc-500">
-                  Abre cualquier sitio directo en pestaña nueva si lo prefieres
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                {[
-                  { key: "ES", titulo: "Proveedores en Español (ES)" },
-                  { key: "AR", titulo: "Proveedores en Árabe (AR)" },
-                  { key: "EN", titulo: "Proveedores en Inglés (EN)" },
-                ].map((grupo) => (
-                  <div
-                    key={grupo.key}
-                    className="rounded-xl border border-white/8 bg-[#10151E] p-3.5"
-                  >
-                    <p className="text-xs font-bold text-white">{grupo.titulo}</p>
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {servidoresPorIdioma[grupo.key].map((prov) => (
-                        <a
-                          key={`${grupo.key}-${prov.id}`}
-                          href={prov.buildSearchHurl(queryEvento, evento)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#161D29] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
-                        >
-                          {prov.nombre}
-                          <ExternalLink className="h-3 w-3 text-zinc-400" />
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                ))}
               </div>
             </div>
           )}

@@ -314,13 +314,6 @@ export function installWindowOpenGuard() {
       true
     );
   }
-
-  // Protección contra redirecciones/cierres accidentales solo mientras el reproductor esté abierto
-  window.addEventListener("beforeunload", (ev) => {
-    if (typeof document !== "undefined" && document.querySelector('[data-modal-content="true"]')) {
-      ev.preventDefault();
-      ev.returnValue = "";
-    }
-  });
 }
+
 

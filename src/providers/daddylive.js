@@ -1,12 +1,12 @@
 import {
   buildProxyUrl,
+  extractCleanStreamsOnWorker,
   isCloudflareSafeUrl,
-  resolverFuente,
   scoreStrictEventMatch,
 } from "./_extractor.js";
 import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
-const DADDY_ORIGINS = ["https://thedaddy.pk", "https://thedaddy.li"];
+const DADDY_ORIGINS = ["https://thedaddy.pk", "https://thedaddy.li", "https://dlstreams.pk"];
 
 const provider = {
   id: "daddylive",
@@ -30,16 +30,18 @@ const provider = {
   },
   async buscar(evento, options = {}) {
     const { signal = null, onRejectedHost = null } = options;
-    const out = [];
+    const candidateEmbeds = [];
     const seen = new Set();
 
-    for (const origin of DADDY_ORIGINS) {
-      if (signal?.aborted || out.length > 0) break;
+    const originsShuffled = [...DADDY_ORIGINS].sort(() => Math.random() - 0.5);
+
+    for (const origin of originsShuffled) {
+      if (signal?.aborted || candidateEmbeds.length >= 6) break;
       try {
         const resp = await fetchWithTimeout(
           buildProxyUrl(`${origin}/`, origin),
           {},
-          5500,
+          4500,
           signal
         );
         if (resp.status === 403) {
@@ -50,7 +52,6 @@ const provider = {
         if (!resp.ok) continue;
         const html = await resp.text();
 
-        // Parse <div class="schedule__event"> ... <span class="schedule__eventTitle">...</span> ... <a href="/watch.php?id=...">Channel</a>
         const eventBlockRegex =
           /<div\s+class="schedule__event"[\s\S]*?<span\s+class="schedule__eventTitle">([\s\S]*?)<\/span>[\s\S]*?<div\s+class="schedule__channels">([\s\S]*?)<\/div>\s*<\/div>/gi;
 
@@ -67,113 +68,45 @@ const provider = {
         matches.sort((a, b) => b.score - a.score);
         if (matches.length === 0) continue;
 
-        const channels = [];
         const linkRegex =
-          /<a[^>]+href\s*=\s*["']([^"']*watch\.php\?id=\d+[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+          /<a[^>]+href\s*=\s*["']([^"']*(?:watch|stream)[^"']*id=\d+[^"']*|[^"']*stream-\d+\.php[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
         for (const block of matches.slice(0, 2)) {
           let lm;
           while ((lm = linkRegex.exec(block.channelsHtml)) !== null) {
             const href = new URL(lm[1], origin).toString();
             const label = lm[2].replace(/<[^>]+>/g, " ").trim() || "DaddyLive HD";
-            const idMatch = href.match(/[?&]id=(\d+)/);
-            if (idMatch) {
-              channels.push({ id: idMatch[1], watchUrl: href, label });
-            }
-          }
-        }
-
-        const resolved = await Promise.allSettled(
-          channels.slice(0, 4).map(async (ch) => {
-            try {
-              const wResp = await fetchWithTimeout(
-                buildProxyUrl(ch.watchUrl, `${origin}/`),
-                {},
-                4500,
-                signal
-              );
-              if (wResp.status === 403) {
-                const blocked = await inspectProxyForbidden(wResp, ch.watchUrl, "proxy");
-                if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+            const idMatch = href.match(/(?:[?&]id=|stream-)(\d+)/);
+            if (!idMatch) continue;
+            const streamId = idMatch[1];
+            const mirrors = [
+              { url: `${origin}/stream/stream-${streamId}.php`, ref: `${origin}/`, label, idioma: "EN" },
+              { url: `https://dlstreams.pk/stream/stream-${streamId}.php`, ref: "https://thedaddy.pk/", label, idioma: "EN" },
+              { url: href, ref: `${origin}/`, label, idioma: "EN" },
+            ];
+            for (const cand of mirrors) {
+              if (isCloudflareSafeUrl(cand.url) && !seen.has(cand.url)) {
+                seen.add(cand.url);
+                candidateEmbeds.push(cand);
               }
-              if (wResp.ok) {
-                const wHtml = await wResp.text();
-                const ifrMatch = wHtml.match(
-                  /<iframe[^>]+src\s*=\s*["'](https?:\/\/[^"']+)["']/i
-                );
-                if (ifrMatch && isCloudflareSafeUrl(ifrMatch[1])) {
-                  let finalEmbed = ifrMatch[1];
-                  let finalRef = ch.watchUrl;
-                  if (/dlstreams\.pk|thedaddy\./i.test(finalEmbed)) {
-                    try {
-                      const innerResp = await fetchWithTimeout(
-                        buildProxyUrl(finalEmbed, ch.watchUrl),
-                        {},
-                        3500,
-                        signal
-                      );
-                      if (innerResp.ok) {
-                        const innerHtml = await innerResp.text();
-                        const deepIfr = innerHtml.match(
-                          /<iframe[^>]+src\s*=\s*["'](https?:\/\/[^"']+)["']/i
-                        );
-                        if (deepIfr && isCloudflareSafeUrl(deepIfr[1])) {
-                          finalRef = finalEmbed;
-                          finalEmbed = deepIfr[1];
-                        }
-                      }
-                    } catch {
-                      // conservar finalEmbed de watch.php
-                    }
-                  }
-                  return {
-                    canal: ch.label,
-                    url: finalEmbed,
-                    referer: finalRef,
-                  };
-                }
-              }
-            } catch {
-              // fallback to stream-XX.php below
             }
-            return {
-              canal: ch.label,
-              url: `${origin}/stream/stream-${ch.id}.php`,
-              referer: `${origin}/`,
-            };
-          })
-        );
-
-        for (const r of resolved) {
-          if (r.status !== "fulfilled" || !r.value?.url) continue;
-          const item = r.value;
-          if (!seen.has(item.url)) {
-            seen.add(item.url);
-            out.push({
-              proveedorId: this.id,
-              proveedor: this.nombre,
-              canal: item.canal,
-              tipo: "iframe",
-              url: item.url,
-              rawUrl: item.url,
-              referer: item.referer,
-              calidad: "1080p",
-              idioma: "EN",
-              exacto: true,
-              verificado: true,
-            });
           }
         }
       } catch {
-        // try next mirror
+        // probar siguiente espejo
       }
     }
 
-    if (out.length > 0) return out.slice(0, 6);
+    if (candidateEmbeds.length === 0 || signal?.aborted) return [];
 
-    return resolverFuente(evento, this, ["https://thedaddy.pk/"], {
-      signal,
-      onRejectedHost,
-    });
+    // Extraer únicamente flujos de vídeo puro (.m3u8 / .mp4) en el Worker; descartar iframes caídos tipo dembed.st
+    return extractCleanStreamsOnWorker(
+      candidateEmbeds.slice(0, 6),
+      this,
+      "DaddyLive HD",
+      "EN",
+      true,
+      options
+    );
   },
 };
 
