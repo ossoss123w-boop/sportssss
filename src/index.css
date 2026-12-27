@@ -130,10 +130,3 @@ body.bm-zapping-cursor-hidden,
 body.bm-zapping-cursor-hidden * {
   cursor: none !important;
 }
-
-/* Mejora GPU de nitidez en tiempo real (cero errores CORS en señales <= 720p) */
-.bm-gpu-enhance {
-  filter: url(#bm-sports-sharp-gpu) contrast(1.06) saturate(1.08);
-  will-change: filter;
-}
-
