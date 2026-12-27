@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Crown,
   ExternalLink,
+  Focus,
   KeyRound,
   Loader2,
   Lock,
@@ -20,9 +21,22 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { PROVEEDORES, porDeporte } from "../providers/index.js";
+import { PROVEEDORES, buscarFuentesEvento, porDeporte } from "../providers/index.js";
+import { probeHlsSource } from "../providers/_extractor.js";
+import { TV_CHANNELS_24_7, resolverCanalTv24 } from "../services/tvChannels.js";
 import { getWorkerOrigin, isLowResourceDevice } from "../utils/network.js";
 import { detectTvUserAgent, updateModalHandlers } from "../utils/tv-nav.js";
+import {
+  VideoQualitySvgDefs,
+  WebGlCasCanvas,
+  formatEnhanceButtonLabel,
+  getNextEnhanceMode,
+  isFuente1080Candidate,
+  loadEnhanceMode,
+  parseStreamHeight,
+  saveEnhanceMode,
+  shouldAutoEnhance,
+} from "./VideoEnhancer.jsx";
 
 const FAILOVER_TIMEOUT_MS = 5000;
 
@@ -128,6 +142,12 @@ export default function StreamModal({
   const [resolucionEnVivo, setResolucionEnVivo] = useState("");
   const [enPantallaCompleta, setEnPantallaCompleta] = useState(false);
   const [tvOsdVisible, setTvOsdVisible] = useState(true);
+  const [enhanceMode, setEnhanceMode] = useState(() => loadEnhanceMode());
+  const [webglReadyKey, setWebglReadyKey] = useState("");
+  const [webglBlockedKeys, setWebglBlockedKeys] = useState(() => new Set());
+  const [upgrade1080Status, setUpgrade1080Status] = useState("idle");
+  const [extra1080Sources, setExtra1080Sources] = useState([]);
+  const [enhanceNotice, setEnhanceNotice] = useState("");
 
   const playerContainerRef = useRef(null);
   const videoRef = useRef(null);
@@ -145,6 +165,8 @@ export default function StreamModal({
   const activeHlsUrlRef = useRef("");
   const everConfirmedRef = useRef(false);
   const autoCycleCountRef = useRef(0);
+  const attempted1080KeysRef = useRef(new Set());
+  const enhanceNoticeTimerRef = useRef(null);
 
   const limpiarWatchdog = useCallback(() => {
     if (watchdogRef.current) {
@@ -287,6 +309,15 @@ export default function StreamModal({
     setPromotedHls(null);
     setDemotedPromotedKeys(new Set());
     setResolucionEnVivo("");
+    setWebglReadyKey("");
+    setUpgrade1080Status("idle");
+    setExtra1080Sources([]);
+    setEnhanceNotice("");
+    attempted1080KeysRef.current = new Set();
+    if (enhanceNoticeTimerRef.current) {
+      clearTimeout(enhanceNoticeTimerRef.current);
+      enhanceNoticeTimerRef.current = null;
+    }
     if (!zappingMode) {
       autoFullscreenDoneRef.current = false;
     }
@@ -310,19 +341,31 @@ export default function StreamModal({
     }
   }, [isFreeLocked, liberarRecursosMedia]);
 
+  const fuentesConUpgrade = useMemo(() => {
+    if (extra1080Sources.length === 0) return fuentes;
+    const seen = new Set(fuentes.map((f) => f.rawUrl || f.url));
+    const extras = extra1080Sources.filter((f) => {
+      const k = f.rawUrl || f.url;
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    return extras.length > 0 ? [...fuentes, ...extras] : fuentes;
+  }, [extra1080Sources, fuentes]);
+
   const conteoIdiomas = useMemo(() => {
-    const counts = { ALL: fuentes.length, ES: 0, AR: 0, EN: 0 };
-    for (const f of fuentes) {
+    const counts = { ALL: fuentesConUpgrade.length, ES: 0, AR: 0, EN: 0 };
+    for (const f of fuentesConUpgrade) {
       const lang = normalizarIdioma(f.idioma);
       counts[lang] += 1;
     }
     return counts;
-  }, [fuentes]);
+  }, [fuentesConUpgrade]);
 
   const fuentesFiltradas = useMemo(() => {
-    if (idiomaActivo === "ALL") return fuentes;
-    return fuentes.filter((f) => normalizarIdioma(f.idioma) === idiomaActivo);
-  }, [fuentes, idiomaActivo]);
+    if (idiomaActivo === "ALL") return fuentesConUpgrade;
+    return fuentesConUpgrade.filter((f) => normalizarIdioma(f.idioma) === idiomaActivo);
+  }, [fuentesConUpgrade, idiomaActivo]);
 
   useEffect(() => {
     setIndiceActivo(0);
@@ -373,6 +416,227 @@ export default function StreamModal({
   const esReproductorHtml5 =
     fuenteActiva &&
     (fuenteActiva.tipo === "hls" || fuenteActiva.tipo === "html5");
+
+  const activeSourceStreamKey = fuenteActiva?.rawUrl || fuenteActiva?.url || "";
+  const effectiveHeight = useMemo(
+    () => parseStreamHeight(resolucionEnVivo, fuenteActiva),
+    [resolucionEnVivo, fuenteActiva]
+  );
+  const enhanceActive = Boolean(
+    esReproductorHtml5 &&
+      !isFreeLocked &&
+      shouldAutoEnhance(effectiveHeight, enhanceMode)
+  );
+  const canUseWebglCas = Boolean(
+    enhanceActive &&
+      activeSourceStreamKey &&
+      !modoTv &&
+      !isLowResourceDevice() &&
+      !webglBlockedKeys.has(activeSourceStreamKey)
+  );
+  const webglDrawingLive = Boolean(canUseWebglCas && webglReadyKey === activeSourceStreamKey);
+
+  const showEnhanceNotice = useCallback((msg) => {
+    setEnhanceNotice(msg);
+    if (enhanceNoticeTimerRef.current) {
+      clearTimeout(enhanceNoticeTimerRef.current);
+    }
+    enhanceNoticeTimerRef.current = setTimeout(() => {
+      setEnhanceNotice("");
+      enhanceNoticeTimerRef.current = null;
+    }, 3400);
+  }, []);
+
+  const cycleEnhanceMode = useCallback(() => {
+    setEnhanceMode((prev) => {
+      const next = getNextEnhanceMode(prev);
+      saveEnhanceMode(next);
+      return next;
+    });
+    wakeTvOsd();
+  }, [wakeTvOsd]);
+
+  const handleWebglReady = useCallback(
+    () => {
+      setWebglReadyKey(activeSourceStreamKey);
+    },
+    [activeSourceStreamKey]
+  );
+
+  const handleWebglFallback = useCallback(() => {
+    setWebglReadyKey("");
+    if (!activeSourceStreamKey) return;
+    setWebglBlockedKeys((prev) => {
+      if (prev.has(activeSourceStreamKey)) return prev;
+      const next = new Set(prev);
+      next.add(activeSourceStreamKey);
+      return next;
+    });
+  }, [activeSourceStreamKey]);
+
+  // Limpiar timer de aviso al desmontar
+  useEffect(() => {
+    return () => {
+      if (enhanceNoticeTimerRef.current) {
+        clearTimeout(enhanceNoticeTimerRef.current);
+        enhanceNoticeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Búsqueda y salto automático silencioso a 1080p cuando la señal activa es <= 720p
+  useEffect(() => {
+    if (
+      !evento?.id ||
+      !fuenteActiva ||
+      !esReproductorHtml5 ||
+      !reproduciendoConfirmado ||
+      isFreeLocked ||
+      effectiveHeight <= 0 ||
+      effectiveHeight > 720
+    ) {
+      return undefined;
+    }
+
+    const attemptKey = `${evento.id}::${activeSourceStreamKey}`;
+    if (attempted1080KeysRef.current.has(attemptKey)) return undefined;
+
+    // Paso 1: Si el manifiesto HLS actual ya contiene un nivel >= 1080p y está en Auto, fijarlo
+    const hls = hlsRef.current;
+    if (hls && Array.isArray(hls.levels) && hls.levels.length > 1 && nivelCalidad === -1) {
+      const best1080Idx = hls.levels.findIndex((lvl) => (lvl?.height || 0) >= 1080);
+      if (best1080Idx >= 0) {
+        try {
+          attempted1080KeysRef.current.add(attemptKey);
+          hls.currentLevel = best1080Idx;
+          hls.nextLevel = best1080Idx;
+          setNivelCalidad(best1080Idx);
+          setUpgrade1080Status("upgraded");
+          showEnhanceNotice("Señal subida automáticamente a 1080p");
+          return undefined;
+        } catch {
+          // continuar buscando espejos 1080p
+        }
+      }
+    }
+
+    let cancelled = false;
+    const ctrl = new AbortController();
+
+    const runAuto1080Upgrade = async () => {
+      if (cancelled || attempted1080KeysRef.current.has(attemptKey)) return;
+      attempted1080KeysRef.current.add(attemptKey);
+      setUpgrade1080Status("checking");
+
+      const activeLang = normalizarIdioma(fuenteActiva.idioma);
+      const requireSameLang = idiomaActivo !== "ALL";
+
+      const tryUpgradeList = async (list) => {
+        const candidates = list
+          .filter((src) => {
+            if (!src || src.tipo !== "hls") return false;
+            const k = src.rawUrl || src.url;
+            if (!k || k === activeSourceStreamKey) return false;
+            if (fallidos.has(src.url) || fallidos.has(k)) return false;
+            if (requireSameLang && normalizarIdioma(src.idioma) !== idiomaActivo) {
+              return false;
+            }
+            return isFuente1080Candidate(src);
+          })
+          .sort((a, b) => {
+            const sameA = normalizarIdioma(a.idioma) === activeLang ? 0 : 1;
+            const sameB = normalizarIdioma(b.idioma) === activeLang ? 0 : 1;
+            if (sameA !== sameB) return sameA - sameB;
+            return (b.verificado ? 1 : 0) - (a.verificado ? 1 : 0);
+          });
+
+        for (const cand of candidates.slice(0, 3)) {
+          if (cancelled || ctrl.signal.aborted) return false;
+          const probed = await Promise.race([
+            probeHlsSource(cand, { signal: ctrl.signal, onRejectedHost }),
+            new Promise((resolve) => setTimeout(() => resolve(null), 3500)),
+          ]);
+          if (cancelled || ctrl.signal.aborted) return false;
+          if (probed && probed.verificado && parseStreamHeight("", probed) >= 1080) {
+            const probedKey = probed.rawUrl || probed.url;
+            const existingIdx = fuentesFiltradas.findIndex(
+              (f) => (f.rawUrl || f.url) === probedKey
+            );
+            if (existingIdx >= 0) {
+              setIndiceActivo(existingIdx);
+            } else {
+              const targetIdx = fuentesFiltradas.length;
+              setExtra1080Sources((prev) =>
+                prev.some((f) => (f.rawUrl || f.url) === probedKey) ? prev : [...prev, probed]
+              );
+              setIndiceActivo(targetIdx);
+            }
+            setUpgrade1080Status("upgraded");
+            showEnhanceNotice(`Mejora automática: ${probed.resolucionExacta || "1080p"} real`);
+            return true;
+          }
+        }
+        return false;
+      };
+
+      // Paso 2: Probar espejos 1080p ya disponibles en el evento/canal
+      if (await tryUpgradeList(fuentesFiltradas)) return;
+
+      // Paso 3: Búsqueda silenciosa en segundo plano de una fuente 1080p verificada
+      if (cancelled || ctrl.signal.aborted) return;
+      try {
+        let discovered = [];
+        if (evento.esCanalTv) {
+          const canalObj = TV_CHANNELS_24_7.find((c) => c.id === evento.id);
+          if (canalObj) {
+            discovered = await Promise.race([
+              resolverCanalTv24(canalObj, { signal: ctrl.signal, onRejectedHost }),
+              new Promise((resolve) => setTimeout(() => resolve([]), 5500)),
+            ]);
+          }
+        } else {
+          discovered = await Promise.race([
+            buscarFuentesEvento(evento, {
+              signal: ctrl.signal,
+              onRejectedHost,
+            }),
+            new Promise((resolve) => setTimeout(() => resolve([]), 6000)),
+          ]);
+        }
+        if (cancelled || ctrl.signal.aborted) return;
+        const upgraded = await tryUpgradeList(Array.isArray(discovered) ? discovered : []);
+        if (!upgraded && !cancelled) {
+          setUpgrade1080Status("none");
+        }
+      } catch {
+        if (!cancelled) setUpgrade1080Status("none");
+      }
+    };
+
+    const timer = setTimeout(() => {
+      runAuto1080Upgrade();
+    }, 900);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [
+    evento,
+    fuenteActiva,
+    esReproductorHtml5,
+    reproduciendoConfirmado,
+    isFreeLocked,
+    effectiveHeight,
+    activeSourceStreamKey,
+    nivelCalidad,
+    idiomaActivo,
+    fuentesFiltradas,
+    fallidos,
+    onRejectedHost,
+    showEnhanceNotice,
+  ]);
 
   const saltarASiguienteServidor = useCallback(
     (razon) => {
@@ -1277,6 +1541,7 @@ export default function StreamModal({
         if (e.target === e.currentTarget) handleClose();
       }}
     >
+      <VideoQualitySvgDefs />
       <div
         data-modal-content="true"
         className={`flex flex-col overflow-hidden bg-[#0B0F17] ${
@@ -1624,8 +1889,26 @@ export default function StreamModal({
                     onPause={() => setReproduciendo(false)}
                     className={`h-full w-full bg-black object-contain ${
                       zappingMode ? "pointer-events-none" : ""
+                    } ${
+                      webglDrawingLive
+                        ? "opacity-0"
+                        : enhanceActive && !canUseWebglCas
+                        ? "bm-gpu-enhance"
+                        : ""
                     }`}
                   />
+                  <WebGlCasCanvas
+                    videoRef={videoRef}
+                    active={canUseWebglCas}
+                    sharpness={0.72}
+                    onReady={handleWebglReady}
+                    onFallback={handleWebglFallback}
+                  />
+                  {enhanceNotice && (
+                    <div className="pointer-events-none absolute right-3 top-3 z-30 rounded-md border border-emerald-400/35 bg-black/85 px-3 py-1.5 text-xs font-semibold text-emerald-300">
+                      {enhanceNotice}
+                    </div>
+                  )}
                   {!reproduciendoConfirmado && !hlsError && (
                     <div className="pointer-events-none absolute bottom-16 left-3 rounded-md bg-black/80 px-2.5 py-1 text-[11px] font-medium text-zinc-200">
                       Conectando señal HTML5 (salto automático en 5s si no responde)...
@@ -1879,6 +2162,19 @@ export default function StreamModal({
                                 "Auto"}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          onClick={cycleEnhanceMode}
+                          className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 py-2 text-xs font-semibold ${
+                            enhanceActive
+                              ? "border-emerald-400/45 bg-emerald-400/15 text-emerald-200"
+                              : "border-white/20 bg-[#141A24] text-white"
+                          }`}
+                        >
+                          <Focus className="h-4 w-4" />
+                          {formatEnhanceButtonLabel(enhanceMode, enhanceActive)}
+                        </button>
                       </>
                     )}
 
@@ -2027,6 +2323,27 @@ export default function StreamModal({
                           ))}
                         </select>
                       )}
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={cycleEnhanceMode}
+                        title={
+                          upgrade1080Status === "checking"
+                            ? "Buscando señal 1080p alternativa..."
+                            : "Se activa automáticamente en señales 720p o inferiores"
+                        }
+                        className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                          enhanceActive
+                            ? "border-emerald-400/45 bg-emerald-400/15 text-emerald-200 hover:bg-emerald-400/25"
+                            : "border-white/10 bg-[#141A24] text-zinc-200 hover:border-white/25 hover:text-white"
+                        }`}
+                      >
+                        <Focus className="h-3.5 w-3.5" />
+                        <span>{formatEnhanceButtonLabel(enhanceMode, enhanceActive)}</span>
+                        {upgrade1080Status === "checking" && (
+                          <Loader2 className="h-3 w-3 animate-spin text-amber-300" />
+                        )}
+                      </button>
                       <button
                         type="button"
                         data-focusable="true"
