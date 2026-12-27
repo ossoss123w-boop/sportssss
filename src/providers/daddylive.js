@@ -79,6 +79,8 @@ const provider = {
             if (!idMatch) continue;
             const streamId = idMatch[1];
             const mirrors = [
+              { url: `${origin}/casting/stream-${streamId}.php`, ref: `${origin}/`, label, idioma: "EN" },
+              { url: `${origin}/plus/stream-${streamId}.php`, ref: `${origin}/`, label, idioma: "EN" },
               { url: `${origin}/stream/stream-${streamId}.php`, ref: `${origin}/`, label, idioma: "EN" },
               { url: `https://dlstreams.pk/stream/stream-${streamId}.php`, ref: "https://thedaddy.pk/", label, idioma: "EN" },
               { url: href, ref: `${origin}/`, label, idioma: "EN" },

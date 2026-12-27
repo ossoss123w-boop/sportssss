@@ -337,6 +337,18 @@ const ALLOWED_HOSTS = [
   "cdn123.pro",
   "playhls.xyz",
   "hls-live.xyz",
+  "livetv.sx",
+  "livetv952.me",
+  "tvp69.xyz",
+  "azplay59.me",
+  "aliez.tv",
+  "totalsporteki.boats",
+  "totalsporteki.surf",
+  "matchlivenow.live",
+  "b-shoot.com",
+  "ksohls.ru",
+  "optimserve.shop",
+  "chaosdie.net",
 ];
 
 /**
@@ -366,8 +378,9 @@ const HEALTH_TARGETS = [
 
   // Adaptadores en Inglés / Global
   { id: "daddylive", healthUrl: "https://thedaddy.pk/" },
+  { id: "livetv-sx", healthUrl: "https://livetv.sx/enx/" },
   { id: "streameast", healthUrl: "https://www.streameast24.st/home2" },
-  { id: "vipbox", healthUrl: "https://vipbox.ga/livenow-schedule" },
+  { id: "vipbox", healthUrl: "https://vipbox.lc/schedule/livenow" },
   { id: "vipleague", healthUrl: "https://liveleagues.st/" },
   { id: "fawanews", healthUrl: "https://www.fawanews.sc/" },
   { id: "sportsurge", healthUrl: "https://www.sportsurge.uno/" },
@@ -2190,7 +2203,7 @@ async function runHealthCheck(env) {
 // -----------------------------------------------------------------------------
 
 const EXTRACT_CACHE_TTL_MS = 25 * 1000;
-const EXTRACT_MAX_DEPTH = 3;
+const EXTRACT_MAX_DEPTH = 4;
 const EXTRACT_MAX_URLS_PER_BATCH = 6;
 const EXTRACT_EMBED_SKIP_RE =
   /(?:doubleclick|googlesyndication|google-analytics|googletagmanager|recaptcha|hcaptcha|tawk\.to|popads|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|histats\.com|waust\.at|wyylde|llvpn\.com|roamersitemise\.com|daffytrainel\.com|ppof\.net|visariomedia\.com|zduqzqlvp\.com|tawxetolpu\.com|block\.html)/i;
@@ -2303,18 +2316,18 @@ function scanMediaAndSubEmbeds(rawText, pageUrl, workerOrigin) {
     // ignorar
   }
 
-  // 2) URLs directas .m3u8 y .mp4/.webm (incluidas cadenas de config JS)
+  // 2) URLs directas .m3u8 y .mp4/.webm (incluidas cadenas de config JS y protocol-relative //)
   let m;
-  const m3u8AbsRe = /["'`](https?:\/\/[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
+  const m3u8AbsRe = /["'`]((?:https?:)?\/\/[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
   while ((m = m3u8AbsRe.exec(fullText)) !== null) {
     pushMedia(m[1], "hls");
   }
   const m3u8CfgRe =
-    /(?:file|source|src|hls(?:_?url)?|stream(?:_?url)?|manifest(?:_?url)?|playlist(?:_?url)?|url)\s*[:=]\s*["'`]((?:https?:\/\/|\/)[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
+    /(?:file|source|src|hls(?:_?url)?|stream(?:_?url)?|manifest(?:_?url)?|playlist(?:_?url)?|url)\s*[:=]\s*["'`]((?:(?:https?:)?\/\/|\/)[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
   while ((m = m3u8CfgRe.exec(fullText)) !== null) {
     pushMedia(m[1], "hls");
   }
-  const mp4Re = /["'`](https?:\/\/[^"'`\s<>]+\.(?:mp4|webm)(?:\?[^"'`\s<>]*)?)["'`]/gi;
+  const mp4Re = /["'`]((?:https?:)?\/\/[^"'`\s<>]+\.(?:mp4|webm)(?:\?[^"'`\s<>]*)?)["'`]/gi;
   while ((m = mp4Re.exec(fullText)) !== null) {
     pushMedia(m[1], "html5");
   }
@@ -2323,7 +2336,7 @@ function scanMediaAndSubEmbeds(rawText, pageUrl, workerOrigin) {
   const atobRe = /(?:window\.)?atob\(\s*["']([A-Za-z0-9+/=_-]{8,})["']\s*\)/gi;
   while ((m = atobRe.exec(fullText)) !== null) {
     const dec = tryDecodeBase64Str(m[1]);
-    if (/^(?:https?:\/\/|\/[a-z0-9_.-])/i.test(dec)) {
+    if (/^(?:https?:\/\/|\/\/[a-z0-9_.-]|\/[a-z0-9_.-])/i.test(dec)) {
       if (/\.m3u8(?:$|\?|#)/i.test(dec)) pushMedia(dec, "hls");
       else if (/\.(?:mp4|webm)(?:$|\?|#)/i.test(dec)) pushMedia(dec, "html5");
       else pushEmbed(dec);
@@ -2333,8 +2346,9 @@ function scanMediaAndSubEmbeds(rawText, pageUrl, workerOrigin) {
     const b64VarRe = /(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*["']([A-Za-z0-9+/=_-]{12,})["']/gi;
     while ((m = b64VarRe.exec(fullText)) !== null) {
       const dec = tryDecodeBase64Str(m[1]);
-      if (/^https?:\/\//i.test(dec)) {
+      if (/^(?:https?:\/\/|\/\/[a-z0-9_.-]|\/[a-z0-9_.-])/i.test(dec)) {
         if (/\.m3u8(?:$|\?|#)/i.test(dec)) pushMedia(dec, "hls");
+        else if (/\.(?:mp4|webm)(?:$|\?|#)/i.test(dec)) pushMedia(dec, "html5");
         else pushEmbed(dec);
       }
     }

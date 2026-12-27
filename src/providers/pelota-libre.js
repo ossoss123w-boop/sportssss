@@ -66,9 +66,15 @@ const provider = {
             const deduped = [];
             const seen = new Set();
             for (const p of picks) {
-              if (!seen.has(p.url)) {
-                seen.add(p.url);
-                deduped.push(p);
+              const directTvf = p.url.includes("tvf90.com")
+                ? p.url.replace(/\/(?:canal|online|2|3|4)\.php/, "/5.php")
+                : "";
+              const candidates = directTvf && directTvf !== p.url ? [{ ...p, url: directTvf }, p] : [p];
+              for (const cand of candidates) {
+                if (!seen.has(cand.url)) {
+                  seen.add(cand.url);
+                  deduped.push(cand);
+                }
               }
             }
 

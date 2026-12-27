@@ -1,7 +1,7 @@
 import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
 const PLAYER_URL_HINT =
-  /(embed|player|playstream|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max|publicvm\.com|splayer)/i;
+  /(embed|player|playstream|webplayer2|tvp69|azplay59|aliez|livetv|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max|publicvm\.com|splayer)/i;
 
 const NOISE_URL_HINT =
   /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org|waterera\.net|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|marksdespitelinear\.com|top-vpn|wyylde|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|disable-devtool|roamersitemise\.com|daffytrainel\.com|ppof\.net|visariomedia\.com|zduqzqlvp\.com|tawxetolpu\.com|cloud3-easiness925\.workers\.dev|\/block\.html)/i;
@@ -250,7 +250,7 @@ export function extractEmbedSourcesFromHtml(
   // Decode escaped URLs (e.g. https:\/\/cdn.example.com\/live\/stream.m3u8)
   const normalizedHtml = html.replace(/\\\//g, "/");
 
-  const m3u8Regex = /["'`](https?:\/\/[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
+  const m3u8Regex = /["'`]((?:https?:)?\/\/[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
   let match;
   while ((match = m3u8Regex.exec(normalizedHtml)) !== null) {
     pushCandidate(match[1], "m3u8", "hls");
@@ -258,12 +258,12 @@ export function extractEmbedSourcesFromHtml(
 
   // Player config literals (file/source/hls/STREAM_URL/manifestUrl) including relative .m3u8 paths
   const configMediaRegex =
-    /(?:file|source|src|hls(?:_?url)?|stream(?:_?url)?|manifest(?:_?url)?|playlist(?:_?url)?|url)\s*[:=]\s*["'`]((?:https?:\/\/|\/)[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
+    /(?:file|source|src|hls(?:_?url)?|stream(?:_?url)?|manifest(?:_?url)?|playlist(?:_?url)?|url)\s*[:=]\s*["'`]((?:(?:https?:)?\/\/|\/)[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
   while ((match = configMediaRegex.exec(normalizedHtml)) !== null) {
     pushCandidate(match[1], "player config m3u8", "hls");
   }
 
-  const videoFileRegex = /["'`](https?:\/\/[^"'`\s<>]+\.(?:mp4|webm)(?:\?[^"'`\s<>]*)?)["'`]/gi;
+  const videoFileRegex = /["'`]((?:https?:)?\/\/[^"'`\s<>]+\.(?:mp4|webm)(?:\?[^"'`\s<>]*)?)["'`]/gi;
   while ((match = videoFileRegex.exec(normalizedHtml)) !== null) {
     pushCandidate(match[1], "html5", "html5");
   }
@@ -273,7 +273,7 @@ export function extractEmbedSourcesFromHtml(
   while ((match = atobRegex.exec(html)) !== null) {
     try {
       const decoded = atob(match[1]).trim();
-      if (/^(?:https?:\/\/|\/[a-z0-9_.-])/i.test(decoded)) {
+      if (/^(?:https?:\/\/|\/\/[a-z0-9_.-]|\/[a-z0-9_.-])/i.test(decoded)) {
         pushCandidate(decoded, "atob embed");
       }
     } catch {
@@ -287,7 +287,7 @@ export function extractEmbedSourcesFromHtml(
     while ((match = base64VarRegex.exec(html)) !== null) {
       try {
         const decoded = atob(match[1]).trim();
-        if (/^(?:https?:\/\/|\/[a-z0-9_.-])/i.test(decoded)) {
+        if (/^(?:https?:\/\/|\/\/[a-z0-9_.-]|\/[a-z0-9_.-])/i.test(decoded)) {
           pushCandidate(decoded, "atob var embed");
         }
       } catch {

@@ -21,7 +21,6 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { resolveLanguageBroadcasters } from "../providers/index.js";
 import { isLowResourceDevice } from "../utils/network.js";
 import { detectTvUserAgent, updateModalHandlers } from "../utils/tv-nav.js";
 
@@ -101,15 +100,12 @@ export default function StreamModal({
   const [enPantallaCompleta, setEnPantallaCompleta] = useState(false);
   const [tvOsdVisible, setTvOsdVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [extraBroadcasters, setExtraBroadcasters] = useState([]);
-  const [cargandoIdioma, setCargandoIdioma] = useState("");
 
   const playerContainerRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const watchdogRef = useRef(null);
   const osdTimerRef = useRef(null);
-  const langFetchAbortRef = useRef(null);
   const autoFullscreenDoneRef = useRef(false);
   const lastMousePosRef = useRef({ x: -1, y: -1 });
   const reproduciendoIntentRef = useRef(true);
@@ -119,7 +115,6 @@ export default function StreamModal({
   const activeHlsUrlRef = useRef("");
   const everConfirmedRef = useRef(false);
   const autoCycleCountRef = useRef(0);
-  const broadcasterFetchedLangsRef = useRef(new Set());
   const fallidosRef = useRef(new Set());
 
   useEffect(() => {
@@ -135,14 +130,6 @@ export default function StreamModal({
 
   const liberarRecursosMedia = useCallback(() => {
     limpiarWatchdog();
-    if (langFetchAbortRef.current) {
-      try {
-        langFetchAbortRef.current.abort();
-      } catch {
-        // ignorar
-      }
-      langFetchAbortRef.current = null;
-    }
     if (hlsRef.current) {
       try {
         hlsRef.current.destroy();
@@ -250,7 +237,6 @@ export default function StreamModal({
     pausedAtRef.current = 0;
     everConfirmedRef.current = false;
     autoCycleCountRef.current = 0;
-    broadcasterFetchedLangsRef.current = new Set();
     setReproduciendo(true);
     setReproduciendoConfirmado(false);
     fallidosRef.current = new Set();
@@ -259,8 +245,6 @@ export default function StreamModal({
     setNivelCalidad(-1);
     setResolucionEnVivo("");
     setSettingsOpen(false);
-    setExtraBroadcasters([]);
-    setCargandoIdioma("");
     if (!zappingMode) {
       autoFullscreenDoneRef.current = false;
     }
@@ -284,7 +268,7 @@ export default function StreamModal({
   const fuentesCombinadas = useMemo(() => {
     const out = [];
     const seen = new Set();
-    for (const f of [...fuentes, ...extraBroadcasters]) {
+    for (const f of fuentes) {
       if (!f || (f.tipo !== "hls" && f.tipo !== "html5")) continue;
       const key = String(f.rawUrl || f.url || "").trim();
       if (!key || seen.has(key)) continue;
@@ -292,7 +276,7 @@ export default function StreamModal({
       out.push(f);
     }
     return out;
-  }, [extraBroadcasters, fuentes]);
+  }, [fuentes]);
 
   const conteoIdiomas = useMemo(() => {
     const counts = { ALL: fuentesCombinadas.length, ES: 0, AR: 0, EN: 0 };
@@ -325,68 +309,12 @@ export default function StreamModal({
     }
   }, [fuentesFiltradas.length, indiceActivo]);
 
-  const cargarEmisorasIdioma = useCallback(
-    async (langCode) => {
-      if (!evento || evento.esCanalTv || isFreeLocked) return [];
-      const target = langCode === "ALL" ? "ALL" : normalizarIdioma(langCode);
-      if (langFetchAbortRef.current) {
-        try {
-          langFetchAbortRef.current.abort();
-        } catch {
-          // ignorar
-        }
-      }
-      const ctrl = new AbortController();
-      langFetchAbortRef.current = ctrl;
-      broadcasterFetchedLangsRef.current.add(target);
-      setCargandoIdioma(target);
-      try {
-        const res = await resolveLanguageBroadcasters(evento, target, {
-          signal: ctrl.signal,
-          onRejectedHost,
-          limitPerLang: target === "ALL" ? 2 : 4,
-        });
-        if (!ctrl.signal.aborted && Array.isArray(res) && res.length > 0) {
-          setExtraBroadcasters((prev) => {
-            const seen = new Set(prev.map((x) => x.rawUrl || x.url));
-            const next = [...prev];
-            for (const item of res) {
-              const k = item.rawUrl || item.url;
-              if (k && !seen.has(k)) {
-                seen.add(k);
-                next.push(item);
-              }
-            }
-            return next;
-          });
-          setHlsError("");
-        }
-        return res;
-      } catch {
-        return [];
-      } finally {
-        if (!ctrl.signal.aborted) {
-          setCargandoIdioma("");
-        }
-      }
-    },
-    [evento, isFreeLocked, onRejectedHost]
-  );
-
   const seleccionarIdioma = useCallback(
     (langId) => {
       setIdiomaActivo(langId);
       wakeTvOsd();
-      if (
-        !evento?.esCanalTv &&
-        langId !== "ALL" &&
-        (conteoIdiomas[langId] || 0) === 0 &&
-        !broadcasterFetchedLangsRef.current.has(langId)
-      ) {
-        cargarEmisorasIdioma(langId);
-      }
     },
-    [cargarEmisorasIdioma, conteoIdiomas, evento?.esCanalTv, wakeTvOsd]
+    [wakeTvOsd]
   );
 
   const fuenteActiva = fuentesFiltradas[indiceActivo] || null;
@@ -439,15 +367,6 @@ export default function StreamModal({
         return;
       }
 
-      const targetLang = idiomaActivo === "ALL" ? "ALL" : normalizarIdioma(idiomaActivo);
-      if (!evento?.esCanalTv && !broadcasterFetchedLangsRef.current.has(targetLang)) {
-        setAutoSkipAviso(
-          `Buscando canales oficiales en ${targetLang === "ALL" ? "ES/AR/EN" : formatearIdioma(targetLang)}...`
-        );
-        cargarEmisorasIdioma(targetLang);
-        return;
-      }
-
       if (everConfirmedRef.current && autoCycleCountRef.current < 3 && fuentesFiltradas.length > 0) {
         autoCycleCountRef.current += 1;
         const altIdx = fuentesFiltradas.findIndex((_, idx) => idx !== indiceActivo);
@@ -473,10 +392,10 @@ export default function StreamModal({
 
       setAutoSkipAviso("");
       setHlsError(
-        "Los espejos activos en este idioma están bloqueados temporalmente. Cambia de idioma en Ajustes (⚙️) o reintenta."
+        "Los espejos activos en este idioma no responden en este momento. Cambia a Todos en Ajustes (⚙️) o reintenta."
       );
     },
-    [cargarEmisorasIdioma, evento?.esCanalTv, fuenteActiva, fuentesFiltradas, idiomaActivo, indiceActivo, limpiarWatchdog]
+    [fuenteActiva, fuentesFiltradas, indiceActivo, limpiarWatchdog]
   );
 
   useEffect(() => {
@@ -1434,21 +1353,19 @@ export default function StreamModal({
                   </button>
                 </div>
               </div>
-            ) : (cargando && fuentesCombinadas.length === 0) || Boolean(cargandoIdioma && fuentesFiltradas.length === 0) ? (
+            ) : cargando && fuentesCombinadas.length === 0 ? (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
                 <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
                 <div>
                   <p className="text-sm font-semibold text-white">
                     {zappingMode
                       ? `Sintonizando ${channelLabelNum ? `${channelLabelNum} · ` : ""}${tituloEvento}`
-                      : cargandoIdioma
-                      ? `Cargando emisoras oficiales en ${formatearIdioma(cargandoIdioma)}...`
                       : "Extrayendo señal de vídeo limpia sin anuncios"}
                   </p>
                   <p className="mt-1 text-xs text-zinc-400">
                     {zappingMode
                       ? "Conectando flujo en directo · Pulsa Arriba o Abajo en el mando para cambiar de canal"
-                      : "Filtrando bloqueos y verificando flujos directos en Español, Árabe e Inglés..."}
+                      : "Buscando señales verificadas del evento sin publicidad..."}
                   </p>
                 </div>
               </div>
@@ -1496,25 +1413,15 @@ export default function StreamModal({
                         Reintentar espejo
                       </button>
                       {!evento.esCanalTv && (
-                        <>
-                          <button
-                            type="button"
-                            data-focusable="true"
-                            onClick={() => cargarEmisorasIdioma(idiomaActivo === "ALL" ? "AR" : idiomaActivo)}
-                            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-emerald-400/35 bg-emerald-400/15 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/25"
-                          >
-                            Buscar emisoras oficiales
-                          </button>
-                          <button
-                            type="button"
-                            data-focusable="true"
-                            onClick={() => setSettingsOpen(true)}
-                            className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
-                          >
-                            <Settings className="h-4 w-4" />
-                            Ajustes
-                          </button>
-                        </>
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          onClick={() => setSettingsOpen(true)}
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
+                        >
+                          <Settings className="h-4 w-4" />
+                          Ajustes
+                        </button>
                       )}
                     </div>
                   </div>
@@ -1526,30 +1433,22 @@ export default function StreamModal({
                 <div className="max-w-md">
                   <p className="text-sm font-semibold text-white">
                     {idiomaActivo !== "ALL"
-                      ? `Sin flujo directo en ${formatearIdioma(idiomaActivo)} todavía`
-                      : "Sin flujos de vídeo verificados todavía"}
+                      ? `Sin flujo verificado en ${formatearIdioma(idiomaActivo)} para este evento`
+                      : "No se encontraron señales de vídeo puras activas ahora"}
                   </p>
                   <p className="mt-1 text-xs text-zinc-400">
-                    Puedes cargar las emisoras oficiales equivalentes (beIN Sports, Movistar, DAZN, SSC, Sky) o cambiar de idioma en Ajustes.
+                    {idiomaActivo !== "ALL" && fuentesCombinadas.length > 0
+                      ? "Cambia a «Todos» para reproducir los espejos verificados del partido o reintenta la extracción."
+                      : "Puedes reintentar la extracción para buscar nuevos espejos directos del evento."}
                   </p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
-                  {!evento.esCanalTv && idiomaActivo !== "ALL" && (
-                    <button
-                      type="button"
-                      data-focusable="true"
-                      onClick={() => cargarEmisorasIdioma(idiomaActivo)}
-                      className="min-h-[44px] cursor-pointer rounded-lg bg-emerald-400 px-4 py-2 text-xs font-extrabold text-zinc-950 transition-colors hover:bg-emerald-300"
-                    >
-                      Cargar canales en {formatearIdioma(idiomaActivo)}
-                    </button>
-                  )}
                   {idiomaActivo !== "ALL" && fuentesCombinadas.length > 0 && (
                     <button
                       type="button"
                       data-focusable="true"
                       onClick={() => seleccionarIdioma("ALL")}
-                      className="min-h-[44px] cursor-pointer rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2636]"
+                      className="min-h-[44px] cursor-pointer rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-zinc-200"
                     >
                       Ver todos ({fuentesCombinadas.length})
                     </button>
@@ -1672,19 +1571,6 @@ export default function StreamModal({
                     <p className="text-[11px] font-semibold text-zinc-400">
                       Canal / Espejo ({fuentesFiltradas.length})
                     </p>
-                    {!evento.esCanalTv && (
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        onClick={() =>
-                          cargarEmisorasIdioma(idiomaActivo === "ALL" ? "ALL" : idiomaActivo)
-                        }
-                        disabled={Boolean(cargandoIdioma)}
-                        className="cursor-pointer text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 disabled:opacity-50"
-                      >
-                        {cargandoIdioma ? "Buscando..." : "+ Emisoras oficiales"}
-                      </button>
-                    )}
                   </div>
                   <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
                     {fuentesFiltradas.map((src, idx) => {
@@ -1984,7 +1870,7 @@ export default function StreamModal({
                 <h3 className="text-xs font-semibold text-zinc-300">
                   Canales y espejos sin anuncios ({fuentesFiltradas.length})
                 </h3>
-                {(cargando || cargandoIdioma) && (
+                {(cargando) && (
                   <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     Verificando flujos...

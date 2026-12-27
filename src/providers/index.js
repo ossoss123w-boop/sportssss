@@ -28,24 +28,26 @@ import streamedGlobal from "./streamed-global.js";
 import rbtvGlobal from "./rbtv-global.js";
 import latamLibre from "./latam-libre.js";
 import arabKooraMax from "./arab-koora-max.js";
+import livetvSx from "./livetv-sx.js";
 import { probeHlsSource } from "./_extractor.js";
 import { fetchProviderRanking } from "../utils/network.js";
 import { getMappedChannelsForEvent } from "../services/broadcasterMap.js";
 import { TV_CHANNELS_24_7, resolverCanalTv24 } from "../services/tvChannels.js";
 
 export const PROVEEDORES = [
-  streamedGlobal,
-  rbtvGlobal,
-  latamLibre,
-  arabKooraMax,
+  livetvSx,
+  pelotaLibre,
+  tarjetarojatv,
   ppvSt,
   adstrim,
-  pelotaLibre,
   futbolLibre,
   futbolenvivo,
   rojadirecta,
   pirlotv,
-  tarjetarojatv,
+  latamLibre,
+  arabKooraMax,
+  streamedGlobal,
+  rbtvGlobal,
   yallaShoot,
   kooralive,
   kora4live,
@@ -143,6 +145,7 @@ function rankCalidad(src) {
 
 function rankProveedor1080(proveedorId = "") {
   if (
+    proveedorId === "livetv-sx" ||
     proveedorId === "streamed-global" ||
     proveedorId === "ppv-st" ||
     proveedorId === "adstrim"
@@ -299,19 +302,20 @@ export async function resolveLanguageBroadcasters(evento, targetLang = "ALL", op
 }
 
 const FAST_PRIORITY_IDS = new Set([
-  "streamed-global",
-  "rbtv-global",
-  "latam-libre",
-  "arab-koora-max",
-  "daddylive",
+  "livetv-sx",
+  "pelota-libre",
+  "tarjetarojatv",
   "ppv-st",
   "adstrim",
-  "tarjetarojatv",
-  "pelota-libre",
   "futbol-libre",
   "futbolenvivo",
   "rojadirecta",
   "pirlotv",
+  "latam-libre",
+  "arab-koora-max",
+  "streamed-global",
+  "rbtv-global",
+  "daddylive",
   "yalla-shoot",
   "kooralive",
   "kora4live",
@@ -370,18 +374,7 @@ export async function buscarFuentesEvento(evento, options = {}) {
     }
   };
 
-  // Canales emisores oficiales por idioma en paralelo como respaldo puro garantizado (1 por idioma al inicio)
-  const broadcastersPromise = resolveLanguageBroadcasters(evento, "ALL", {
-    signal,
-    onRejectedHost,
-    limitPerLang: 1,
-  }).then((eqSources) => {
-    if (eqSources.length > 0 && !signal?.aborted) {
-      appendBatchResults(eqSources);
-    }
-  });
-
-  // 2 oleadas rápidas de extracción pura en paralelo
+  // 2 oleadas rápidas de extracción pura exclusivamente de señales reales del partido
   const WAVE_SIZE = 15;
   for (let i = 0; i < candidatos.length; i += WAVE_SIZE) {
     if (signal?.aborted) return [];
@@ -400,8 +393,6 @@ export async function buscarFuentesEvento(evento, options = {}) {
       })
     );
   }
-
-  await broadcastersPromise.catch(() => {});
 
   if (signal?.aborted) return [];
 

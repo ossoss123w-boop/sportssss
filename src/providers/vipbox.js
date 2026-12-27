@@ -28,17 +28,17 @@ const provider = {
     "Golf",
     "MMA",
   ],
-  origen: "https://vipbox.ga",
+  origen: "https://vipbox.lc",
   idiomaDefault: "EN",
   buildSearchHurl(_, evento) {
     const path = evento?.deporte ? SPORT_PATHS[evento.deporte] : "";
-    return path ? `https://vipbox.ga${path}` : "https://vipbox.ga/livenow-schedule";
+    return path ? `https://vipbox.lc${path}` : "https://vipbox.lc/schedule/livenow";
   },
   async buscar(evento, options = {}) {
     const sportUrl = this.buildSearchHurl("", evento);
     return resolverFuente(evento, this, [
       sportUrl,
-      "https://vipbox.ga/livenow-schedule",
+      "https://vipbox.lc/schedule/livenow",
       "https://vipbox.live/live",
       this.origen,
     ], options);
