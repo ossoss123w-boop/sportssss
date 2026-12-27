@@ -4,7 +4,7 @@ const PLAYER_URL_HINT =
   /(embed|player|playstream|webplayer2|tvp69|azplay59|aliez|livetv|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max|publicvm\.com|splayer)/i;
 
 const NOISE_URL_HINT =
-  /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org|waterera\.net|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|marksdespitelinear\.com|top-vpn|wyylde|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|disable-devtool|roamersitemise\.com|daffytrainel\.com|ppof\.net|visariomedia\.com|zduqzqlvp\.com|tawxetolpu\.com|cloud3-easiness925\.workers\.dev|\/block\.html)/i;
+  /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org|waterera\.net|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|marksdespitelinear\.com|top-vpn|wyylde|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|disable-devtool|roamersitemise\.com|daffytrainel\.com|ppof\.net|visariomedia\.com|zduqzqlvp\.com|tawxetolpu\.com|cloud3-easiness925\.workers\.dev|\/block\.html|ads\.livetv|ad\.apl\d+\.xyz|apl107\.xyz|getbanner\.php|\/player\/links\/|ltv_popup\.php|cpxinteractive\.com|track-tvope)/i;
 
 const ARABIC_TEAM_ALIASES = {
   "real madrid": ["ريال مدريد", "الريال"],
@@ -432,7 +432,7 @@ export async function extractCleanStreamsOnWorker(
   exacto = true,
   options = {}
 ) {
-  const { signal = null } = options;
+  const { signal = null, extractTimeoutMs = 8500, graceAfterFirstMs = 1800 } = options;
   const normalized = (Array.isArray(candidates) ? candidates : [])
     .map((c) => (typeof c === "string" ? { url: c, ref: providerMeta?.origen || c } : c))
     .filter((c) => c && c.url && isCloudflareSafeUrl(c.url) && !NOISE_URL_HINT.test(c.url))
@@ -440,55 +440,115 @@ export async function extractCleanStreamsOnWorker(
 
   if (normalized.length === 0 || signal?.aborted) return [];
 
-  try {
-    const resp = await fetchWithTimeout(
-      "/api/extract",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          urls: normalized.map((c) => ({
-            url: c.url,
-            ref: c.ref || providerMeta?.origen || c.url,
-            label: c.label || canalLabel || providerMeta?.nombre || "",
-            idioma: c.idioma || idiomaHint || providerMeta?.idiomaDefault || "EN",
-          })),
-        }),
-      },
-      5500,
-      signal
-    );
-    if (!resp.ok) return [];
-    const data = await resp.json();
-    const streams = Array.isArray(data?.streams) ? data.streams : [];
-    return streams.map((s) => {
-      const ref = s.referer || providerMeta?.origen || s.sourceUrl || s.rawUrl;
-      const needsFull = Boolean(s.forceFullProxy || /^http:\/\//i.test(s.rawUrl || ""));
-      const tipo = s.tipo === "html5" ? "html5" : "hls";
-      return {
-        proveedorId: providerMeta?.id || "extract",
-        proveedor: providerMeta?.nombre || "Extractor Directo",
-        canal: s.label || canalLabel || providerMeta?.nombre || "Señal HD",
-        tipo,
-        url:
-          tipo === "html5"
-            ? buildProxyUrl(s.rawUrl, ref)
-            : `${buildHlsUrl(s.rawUrl, ref)}${needsFull ? "&full=1" : ""}`,
-        rawUrl: s.rawUrl,
-        referer: ref,
-        forceFullProxy: needsFull,
-        calidad: s.calidad || "720p",
-        maxHeight: s.maxHeight || 0,
-        resolucionExacta: s.resolucionExacta || "",
-        streamClass: s.streamClass || "",
-        idioma: s.idioma || idiomaHint || providerMeta?.idiomaDefault || "EN",
-        exacto,
-        verificado: Boolean(s.verificado),
-      };
-    });
-  } catch {
-    return [];
+  const mapRawStream = (s) => {
+    const ref = s.referer || providerMeta?.origen || s.sourceUrl || s.rawUrl;
+    const needsFull = Boolean(s.forceFullProxy || /^http:\/\//i.test(s.rawUrl || ""));
+    const tipo = s.tipo === "html5" ? "html5" : "hls";
+    return {
+      proveedorId: providerMeta?.id || "extract",
+      proveedor: providerMeta?.nombre || "Extractor Directo",
+      canal: s.label || canalLabel || providerMeta?.nombre || "Señal HD",
+      tipo,
+      url:
+        tipo === "html5"
+          ? buildProxyUrl(s.rawUrl, ref)
+          : `${buildHlsUrl(s.rawUrl, ref)}${needsFull ? "&full=1" : ""}`,
+      rawUrl: s.rawUrl,
+      referer: ref,
+      forceFullProxy: needsFull,
+      calidad: s.calidad || "720p",
+      maxHeight: s.maxHeight || 0,
+      resolucionExacta: s.resolucionExacta || "",
+      streamClass: s.streamClass || "",
+      idioma: s.idioma || idiomaHint || providerMeta?.idiomaDefault || "EN",
+      exacto,
+      verificado: Boolean(s.verificado),
+    };
+  };
+
+  const fetchBatch = async (items, timeoutMs) => {
+    try {
+      const resp = await fetchWithTimeout(
+        "/api/extract",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            urls: items.map((c) => ({
+              url: c.url,
+              ref: c.ref || providerMeta?.origen || c.url,
+              label: c.label || canalLabel || providerMeta?.nombre || "",
+              idioma: c.idioma || idiomaHint || providerMeta?.idiomaDefault || "EN",
+            })),
+          }),
+        },
+        timeoutMs,
+        signal
+      );
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      const streams = Array.isArray(data?.streams) ? data.streams : [];
+      return streams.map(mapRawStream);
+    } catch {
+      return [];
+    }
+  };
+
+  if (normalized.length === 1 || options.splitIndividual === false) {
+    return fetchBatch(normalized, extractTimeoutMs);
   }
+
+  // Ejecutar cada espejo en paralelo y cerrar tras ventana de gracia si ya hay al menos 1 señal válida,
+  // evitando que un único servidor lento/caído aborte o retrase las señales que responden en <400ms.
+  return new Promise((resolve) => {
+    const collected = [];
+    const seenRaw = new Set();
+    let pending = normalized.length;
+    let settled = false;
+    let graceTimer = null;
+    let maxTimer = null;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (graceTimer) clearTimeout(graceTimer);
+      if (maxTimer) clearTimeout(maxTimer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve(collected);
+    };
+
+    const onAbort = () => finish();
+    if (signal) {
+      if (signal.aborted) {
+        finish();
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    maxTimer = setTimeout(finish, extractTimeoutMs);
+
+    normalized.forEach((item) => {
+      fetchBatch([item], extractTimeoutMs)
+        .then((items) => {
+          if (settled) return;
+          for (const st of items) {
+            if (st.rawUrl && !seenRaw.has(st.rawUrl)) {
+              seenRaw.add(st.rawUrl);
+              collected.push(st);
+            }
+          }
+          if (collected.length > 0 && !graceTimer) {
+            graceTimer = setTimeout(finish, graceAfterFirstMs);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          pending -= 1;
+          if (pending <= 0) finish();
+        });
+    });
+  });
 }
 
 export async function unwrapUrlToHls(

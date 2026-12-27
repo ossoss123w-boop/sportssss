@@ -849,10 +849,12 @@ async function fetchWithSafeRedirects(initialUrl, workerOrigin, referer, options
   const clientUa = options.clientUa || "";
   const clientLang = options.clientLang || "";
   const clientAccept = options.clientAccept || "";
+  const fetchTimeoutMs =
+    Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : PROXY_FETCH_TIMEOUT_MS;
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PROXY_FETCH_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), fetchTimeoutMs);
     let response;
     try {
       response = await fetch(currentUrl, {
@@ -2203,10 +2205,13 @@ async function runHealthCheck(env) {
 // -----------------------------------------------------------------------------
 
 const EXTRACT_CACHE_TTL_MS = 25 * 1000;
+const EXTRACT_FETCH_TIMEOUT_MS = 4200;
 const EXTRACT_MAX_DEPTH = 4;
 const EXTRACT_MAX_URLS_PER_BATCH = 6;
 const EXTRACT_EMBED_SKIP_RE =
-  /(?:doubleclick|googlesyndication|google-analytics|googletagmanager|recaptcha|hcaptcha|tawk\.to|popads|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|histats\.com|waust\.at|wyylde|llvpn\.com|roamersitemise\.com|daffytrainel\.com|ppof\.net|visariomedia\.com|zduqzqlvp\.com|tawxetolpu\.com|block\.html)/i;
+  /(?:doubleclick|googlesyndication|google-analytics|googletagmanager|recaptcha|hcaptcha|tawk\.to|popads|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|histats\.com|waust\.at|wyylde|llvpn\.com|roamersitemise\.com|daffytrainel\.com|ppof\.net|visariomedia\.com|zduqzqlvp\.com|tawxetolpu\.com|block\.html|ads\.livetv|ad\.apl\d+\.xyz|apl107\.xyz|getbanner\.php|\/player\/links\/|ltv_popup\.php|cpxinteractive\.com|capitalhospitals\.org|track-tvope)/i;
+const EXTRACT_PLAYER_SUBEMBED_PRIORITY_RE =
+  /(?:emb\.|tvp69|p2p|player|embed|playstream|stream|canal|live|daddy|wigistream|voodc|footunder|tvf90)/i;
 
 function decodeEscapedTextForExtract(raw = "") {
   let out = String(raw || "");
@@ -2386,6 +2391,12 @@ function scanMediaAndSubEmbeds(rawText, pageUrl, workerOrigin) {
     }
   }
 
+  subEmbeds.sort((a, b) => {
+    const pa = EXTRACT_PLAYER_SUBEMBED_PRIORITY_RE.test(a) ? 0 : 1;
+    const pb = EXTRACT_PLAYER_SUBEMBED_PRIORITY_RE.test(b) ? 0 : 1;
+    return pa - pb;
+  });
+
   return { media, subEmbeds, scriptCandidates };
 }
 
@@ -2420,6 +2431,7 @@ async function verifyStreamAtEdge(mediaUrl, type, referer, workerOrigin, clientU
         method: "HEAD",
         clientUa,
         clientLang,
+        timeoutMs: EXTRACT_FETCH_TIMEOUT_MS,
       });
       if (check.ok && check.response.ok) {
         if (check.response.body?.cancel) await check.response.body.cancel().catch(() => {});
@@ -2446,6 +2458,7 @@ async function verifyStreamAtEdge(mediaUrl, type, referer, workerOrigin, clientU
       method: "GET",
       clientUa,
       clientLang,
+      timeoutMs: EXTRACT_FETCH_TIMEOUT_MS,
     });
     if (!fetched.ok) return null;
     const { response: upstream, effectiveUrl } = fetched;
@@ -2503,6 +2516,7 @@ async function extractPureStreamsForTarget(targetUrl, referer, workerOrigin, cli
       method: "GET",
       clientUa,
       clientLang,
+      timeoutMs: EXTRACT_FETCH_TIMEOUT_MS,
     }).catch(() => null);
     if (!fetched || !fetched.ok) return;
     const { response: resp, effectiveUrl } = fetched;
@@ -2535,6 +2549,7 @@ async function extractPureStreamsForTarget(targetUrl, referer, workerOrigin, cli
             method: "GET",
             clientUa,
             clientLang,
+            timeoutMs: EXTRACT_FETCH_TIMEOUT_MS,
           }).catch(() => null);
           if (!sRes || !sRes.ok || !sRes.response.ok) return;
           const jsText = await sRes.response.text();
@@ -2554,7 +2569,7 @@ async function extractPureStreamsForTarget(targetUrl, referer, workerOrigin, cli
 
     if (discoveredMedia.length === 0 && depth < EXTRACT_MAX_DEPTH && scanned.subEmbeds.length > 0) {
       await Promise.allSettled(
-        scanned.subEmbeds.slice(0, 3).map((subUrl) => walk(subUrl, effectiveUrl, depth + 1))
+        scanned.subEmbeds.slice(0, 5).map((subUrl) => walk(subUrl, effectiveUrl, depth + 1))
       );
     }
   };
@@ -2662,7 +2677,9 @@ async function handleExtractEndpoint(request, workerOrigin, corsHeaders) {
   );
 
   const bodyStr = JSON.stringify({ ok: true, streams: allStreams });
-  setMemoryCache(cacheKey, bodyStr, "application/json; charset=utf-8", EXTRACT_CACHE_TTL_MS);
+  if (allStreams.length > 0) {
+    setMemoryCache(cacheKey, bodyStr, "application/json; charset=utf-8", EXTRACT_CACHE_TTL_MS);
+  }
   return jsonResponse({ ok: true, streams: allStreams }, 200, {
     ...corsHeaders,
     "Cache-Control": "no-store",
