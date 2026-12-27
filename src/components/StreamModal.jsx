@@ -88,7 +88,6 @@ export default function StreamModal({
   evento,
   fuentes = [],
   cargando = false,
-  rejectedHosts = [],
   modoTv = false,
   zappingMode = false,
   channelNumber = 0,
@@ -111,7 +110,6 @@ export default function StreamModal({
   const [hlsError, setHlsError] = useState("");
   const [autoSkipAviso, setAutoSkipAviso] = useState("");
   const [iframeAviso, setIframeAviso] = useState("");
-  const [proxyBlockedHost, setProxyBlockedHost] = useState(null);
   const [hlsFullMode, setHlsFullMode] = useState(false); // Siempre desactivado por defecto
   const [streamClass, setStreamClass] = useState("");
   const [reintentoNonce, setReintentoNonce] = useState(0);
@@ -125,6 +123,7 @@ export default function StreamModal({
   const [promotedHls, setPromotedHls] = useState(null);
   const [demotedPromotedKeys, setDemotedPromotedKeys] = useState(() => new Set());
   const [iframeReloadKey, setIframeReloadKey] = useState(0);
+  const [iframeCargando, setIframeCargando] = useState(false);
   const [resolucionEnVivo, setResolucionEnVivo] = useState("");
   const [enPantallaCompleta, setEnPantallaCompleta] = useState(false);
   const [tvOsdVisible, setTvOsdVisible] = useState(true);
@@ -271,7 +270,6 @@ export default function StreamModal({
     setHlsError("");
     setAutoSkipAviso("");
     setIframeAviso("");
-    setProxyBlockedHost(null);
     setHlsFullMode(false);
     setStreamClass("");
     reproduciendoIntentRef.current = true;
@@ -459,7 +457,6 @@ export default function StreamModal({
     }
     setHlsError("");
     setIframeAviso("");
-    setProxyBlockedHost(null);
     setStreamClass(fuenteActiva?.streamClass || "");
     setReproduciendoConfirmado(false);
     setNivelesCalidad([]);
@@ -782,9 +779,14 @@ export default function StreamModal({
                   data.response.url || streamUrl
                 );
                 const info = { rejectedHost, message };
-                setProxyBlockedHost(info);
                 onRejectedHost?.(info);
               }
+            }
+
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !hlsFullMode && activeHlsUrlRef.current && !activeHlsUrlRef.current.includes("full=1")) {
+              setHlsFullMode(true);
+              setAutoSkipAviso("Optimizando ruta de vídeo...");
+              return;
             }
 
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hasPlayedHere && networkRecoveries < 2) {
@@ -801,7 +803,7 @@ export default function StreamModal({
             }
             hls.destroy();
             hlsRef.current = null;
-            saltarASiguienteServidor("Señal HLS bloqueada o caída");
+            saltarASiguienteServidor("Señal no disponible");
           });
           return;
         }
@@ -878,39 +880,54 @@ export default function StreamModal({
   const fuenteTipoKey = fuenteBase?.tipo || "";
   const fuenteProvKey = fuenteBase?.proveedorId || "";
 
-  const isDaddyLikeEmbed =
+  const isNoSandboxEmbed =
+    Boolean(fuenteBase?.noSandbox) ||
     fuenteProvKey === "daddylive" ||
-    /dembed\.st|thedaddy\.|dlstreams\./i.test(fuenteRawKey || fuenteUrlKey);
-  const defaultModoEmbed =
-    isDaddyLikeEmbed || fuenteBase?.proxyBlocked ? "sandbox" : "proxy";
-  const modoEmbed =
+    fuenteProvKey === "ppv-st" ||
+    /(?:dembed\.st|thedaddy\.|dlstreams\.|streamer\.st|tvf90\.com|streamtp\d*\.com|futbolenvivo\.cfd|publicvm\.com|ftlly\.com)/i.test(
+      fuenteRawKey || fuenteUrlKey
+    );
+  const canProxyEmbed = Boolean(buildSafeProxyEmbedUrl(fuenteBase));
+  const defaultModoEmbed = fuenteBase?.proxyBlocked
+    ? isNoSandboxEmbed
+      ? "direct"
+      : "sandbox"
+    : canProxyEmbed
+    ? "proxy"
+    : "direct";
+  const rawModoEmbed =
     modoEmbedOverride && modoEmbedOverride.key === fuenteUrlKey
       ? modoEmbedOverride.mode
       : defaultModoEmbed;
+  const modoEmbed =
+    rawModoEmbed === "sandbox" && isNoSandboxEmbed ? "direct" : rawModoEmbed;
   const setModoEmbed = useCallback(
     (mode) => {
-      setModoEmbedOverride({ key: fuenteUrlKey, mode });
+      const safeMode = mode === "sandbox" && isNoSandboxEmbed ? "direct" : mode;
+      setModoEmbedOverride({ key: fuenteUrlKey, mode: safeMode });
     },
-    [fuenteUrlKey]
+    [fuenteUrlKey, isNoSandboxEmbed]
   );
 
-  // Timer de 5 s para embeds iframe y escucha de postMessage (403 ALLOWED_HOSTS + bm:hls-discovered)
+  // Timer para embeds iframe y escucha de postMessage (bm:hls-discovered + fallback automático)
   useEffect(() => {
     limpiarIframeTimer();
     setIframeAviso("");
-    setProxyBlockedHost(null);
 
     if (!evento?.id || !fuenteUrlKey || esReproductorHtml5 || isFreeLocked) {
+      setIframeCargando(false);
       return undefined;
     }
 
+    setIframeCargando(true);
     iframeTimerRef.current = setTimeout(() => {
-      setIframeAviso(
-        modoEmbed === "proxy"
-          ? "El iframe vía Túnel Proxy Pro tarda más de 5 s. Comprueba si el servidor bloquea proxies o prueba «Directo» / «Siguiente servidor»."
-          : "El reproductor externo tarda más de 5 s en responder o bloquea el embed. Prueba «Túnel Proxy Pro» o «Siguiente servidor»."
-      );
-    }, FAILOVER_TIMEOUT_MS);
+      setIframeCargando(false);
+      if (fuentesFiltradas.length > 1) {
+        saltarASiguienteServidor("Servidor lento");
+      } else {
+        setIframeAviso("El reproductor tarda más de lo normal. Puedes probar en modo Directo o recargar.");
+      }
+    }, 7500);
 
     const proxyUrl = buildSafeProxyEmbedUrl({
       url: fuenteUrlKey,
@@ -953,7 +970,8 @@ export default function StreamModal({
                 ? data.referer
                 : fuenteRefererKey || fuenteRawKey || fuenteUrlKey,
           });
-          setAutoSkipAviso("Flujo directo detectado — reproduciendo en HTML5 propio sin anuncios.");
+          setAutoSkipAviso("");
+          setIframeCargando(false);
           limpiarIframeTimer();
           setIframeAviso("");
         }
@@ -962,25 +980,22 @@ export default function StreamModal({
 
       if (data.type !== "bm:proxy-blocked") return;
       const rejectedHost = String(data.rejectedHost || "").trim();
-      const message = String(data.error || "Host bloqueado por ALLOWED_HOSTS (403)");
+      const message = String(data.error || "Host bloqueado (403)");
       if (rejectedHost) {
         console.warn(
-          `[BYMONTANA][iframe-proxy] 403 bloqueado — rejectedHost: "${rejectedHost}" (${message})`,
+          `[BYMONTANA][iframe-proxy] 403 — rejectedHost: "${rejectedHost}" (${message})`,
           fuenteRawKey || fuenteUrlKey
         );
       }
       onRejectedHost?.({ rejectedHost: rejectedHost || "(desconocido)", message });
-      if (modoEmbed === "proxy") {
-        setModoEmbed("sandbox");
-        setProxyBlockedHost(null);
-        setAutoSkipAviso(
-          `Dominio ${rejectedHost || "externo"} sin túnel proxy — cambiando a Anti-Popups...`
-        );
-      } else {
-        setProxyBlockedHost({ rejectedHost: rejectedHost || "(desconocido)", message });
-      }
+      setIframeCargando(false);
       limpiarIframeTimer();
       setIframeAviso("");
+      if (fuentesFiltradas.length > 1) {
+        saltarASiguienteServidor("Servidor incompatible con proxy");
+      } else if (modoEmbed === "proxy") {
+        setModoEmbed(isNoSandboxEmbed ? "direct" : "sandbox");
+      }
     };
 
     window.addEventListener("message", onMessage);
@@ -1005,9 +1020,13 @@ export default function StreamModal({
     fuenteTipoKey,
     esReproductorHtml5,
     modoEmbed,
+    isNoSandboxEmbed,
+    fuentesFiltradas.length,
     demotedPromotedKeys,
     limpiarIframeTimer,
     onRejectedHost,
+    saltarASiguienteServidor,
+    setModoEmbed,
     isFreeLocked,
   ]);
 
@@ -1405,7 +1424,7 @@ export default function StreamModal({
             </div>
           )}
 
-          {/* Auto-failover / Iframe timeout / 403 rejectedHost Notices */}
+          {/* Auto-failover / Clean User Fallback Notices (sin ruido técnico) */}
           {autoSkipAviso && (
             <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-amber-400/25 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-200">
               <span className="inline-flex items-center gap-2">
@@ -1415,35 +1434,8 @@ export default function StreamModal({
             </div>
           )}
 
-          {proxyBlockedHost?.rejectedHost && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-400/25 bg-red-400/10 px-3.5 py-2 text-xs text-red-200">
-              <span className="inline-flex flex-wrap items-center gap-1.5">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-300" />
-                <span>
-                  Señal actual bloqueada (403) — añade a{" "}
-                  <code className="font-mono text-red-100">ALLOWED_HOSTS</code>:
-                </span>
-                <strong className="font-mono text-white">
-                  {proxyBlockedHost.rejectedHost}
-                </strong>
-              </span>
-            </div>
-          )}
-
-          {!proxyBlockedHost?.rejectedHost && rejectedHosts.length > 0 && (
-            <details className="mb-3 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[11px] text-zinc-400">
-              <summary className="cursor-pointer select-none font-medium text-zinc-300">
-                {rejectedHosts.length} dominio(s) externo(s) omitido(s) por{" "}
-                <code className="font-mono text-zinc-200">ALLOWED_HOSTS</code>
-              </summary>
-              <p className="mt-1 break-all font-mono text-zinc-400">
-                {rejectedHosts.join(", ")}
-              </p>
-            </details>
-          )}
-
-          {iframeAviso && !esReproductorHtml5 && !proxyBlockedHost && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-400/25 bg-sky-400/10 px-3.5 py-2 text-xs text-sky-200">
+          {iframeAviso && !esReproductorHtml5 && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#10151E] px-3.5 py-2 text-xs text-zinc-200">
               <span>{iframeAviso}</span>
               <div className="flex flex-wrap items-center gap-1.5">
                 {fuentesFiltradas.length > 1 && (
@@ -1451,7 +1443,7 @@ export default function StreamModal({
                     type="button"
                     data-focusable="true"
                     onClick={irSiguienteFuenteOCanal}
-                    className="cursor-pointer rounded bg-white px-2.5 py-1 font-bold text-zinc-950 hover:bg-zinc-200"
+                    className="cursor-pointer rounded-md bg-white px-2.5 py-1 font-bold text-zinc-950 hover:bg-zinc-200"
                   >
                     Siguiente servidor
                   </button>
@@ -1460,18 +1452,9 @@ export default function StreamModal({
                   <button
                     type="button"
                     onClick={() => setModoEmbed("direct")}
-                    className="cursor-pointer rounded bg-white/15 px-2 py-1 font-semibold text-white hover:bg-white/25"
+                    className="cursor-pointer rounded-md bg-white/15 px-2.5 py-1 font-semibold text-white hover:bg-white/25"
                   >
                     Directo
-                  </button>
-                )}
-                {modoEmbed !== "proxy" && buildSafeProxyEmbedUrl(fuenteActiva) && (
-                  <button
-                    type="button"
-                    onClick={() => setModoEmbed("proxy")}
-                    className="cursor-pointer rounded bg-emerald-400/20 px-2 py-1 font-semibold text-emerald-200 hover:bg-emerald-400/30"
-                  >
-                    Túnel Proxy Pro
                   </button>
                 )}
               </div>
@@ -1628,7 +1611,7 @@ export default function StreamModal({
                   />
                   {!reproduciendoConfirmado && !hlsError && (
                     <div className="pointer-events-none absolute bottom-16 left-3 rounded-md bg-black/80 px-2.5 py-1 text-[11px] font-medium text-zinc-200">
-                      Conectando señal HTML5 (salto automático en 5s si no responde)...
+                      Conectando señal limpia...
                     </div>
                   )}
                   {hlsError && (
@@ -1673,48 +1656,63 @@ export default function StreamModal({
                   )}
                 </>
               ) : (
-                <iframe
-                  ref={iframeRef}
-                  key={`${fuenteActiva.url}-${modoEmbed}-${iframeReloadKey}`}
-                  src={
-                    modoEmbed === "proxy" && buildSafeProxyEmbedUrl(fuenteActiva)
-                      ? buildSafeProxyEmbedUrl(fuenteActiva)
-                      : fuenteActiva.url
-                  }
-                  onLoad={() => {
-                    limpiarIframeTimer();
-                    if (modoEmbed === "proxy") {
+                <div className="relative h-full w-full bg-black">
+                  <iframe
+                    ref={iframeRef}
+                    key={`${fuenteActiva.url}-${modoEmbed}-${iframeReloadKey}`}
+                    src={
+                      modoEmbed === "proxy" && buildSafeProxyEmbedUrl(fuenteActiva)
+                        ? buildSafeProxyEmbedUrl(fuenteActiva)
+                        : fuenteActiva.url
+                    }
+                    onLoad={() => {
+                      limpiarIframeTimer();
+                      setIframeCargando(false);
                       try {
                         const txt = iframeRef.current?.contentDocument?.body?.innerText || "";
-                        if (/Verification failed/i.test(txt)) {
+                        if (
+                          /Remove sandbox attributes|Verification failed|Host no permitido/i.test(
+                            txt
+                          )
+                        ) {
+                          if (modoEmbed === "sandbox") {
+                            setModoEmbed("direct");
+                            return;
+                          }
                           if (fuentesFiltradas.length > 1) {
-                            saltarASiguienteServidor("Antibot en proxy — probando túnel alternativo");
-                          } else {
-                            setIframeAviso(
-                              "El servidor bloqueó el túnel proxy con antibot (Verification failed). Prueba «Directo» o «Siguiente servidor»."
-                            );
+                            saltarASiguienteServidor("Cambiando a servidor limpio");
+                          } else if (modoEmbed === "proxy") {
+                            setModoEmbed("direct");
                           }
                         }
                       } catch {
-                        // Cross-origin frame (p. ej. Worker en otro origen): no inspeccionar
+                        // Cross-origin frame: no inspeccionar
                       }
-                    }
-                  }}
-                  title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
-                  tabIndex={zappingMode ? -1 : undefined}
-                  className={`h-full w-full border-0 bg-black ${
-                    zappingMode ? "pointer-events-none" : ""
-                  }`}
-                  {...(modoEmbed === "sandbox"
-                    ? {
-                        sandbox:
-                          "allow-scripts allow-same-origin allow-forms allow-presentation",
-                      }
-                    : {})}
-                  allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                  allowFullScreen
-                  referrerPolicy="strict-origin-when-cross-origin"
-                />
+                    }}
+                    title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
+                    tabIndex={zappingMode ? -1 : undefined}
+                    className={`h-full w-full border-0 bg-black ${
+                      zappingMode ? "pointer-events-none" : ""
+                    }`}
+                    {...(modoEmbed === "sandbox" && !isNoSandboxEmbed
+                      ? {
+                          sandbox:
+                            "allow-scripts allow-same-origin allow-forms allow-presentation",
+                        }
+                      : {})}
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                    allowFullScreen
+                    referrerPolicy="strict-origin-when-cross-origin"
+                  />
+                  {iframeCargando && (
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#070A0F]/85 text-center">
+                      <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
+                      <p className="text-xs font-semibold text-zinc-200">
+                        Extrayendo señal limpia sin anuncios...
+                      </p>
+                    </div>
+                  )}
+                </div>
               )
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
@@ -2071,26 +2069,11 @@ export default function StreamModal({
                       >
                         <Maximize2 className="h-3.5 w-3.5" />
                       </button>
-                      {fuenteActiva.tipo === "hls" && (
-                        <button
-                          type="button"
-                          data-focusable="true"
-                          onClick={() => setHlsFullMode((prev) => !prev)}
-                          title="Opción manual: desactivada por defecto para ahorrar cuota del Worker"
-                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                            hlsFullMode
-                              ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
-                              : "border-white/10 bg-[#141A24] text-zinc-300 hover:border-white/25 hover:text-white"
-                          }`}
-                        >
-                          {hlsFullMode ? "Proxy completo activo" : "Enrutar segmentos"}
-                        </button>
-                      )}
                       <button
                         type="button"
                         data-focusable="true"
                         onClick={() => setReintentoNonce((n) => n + 1)}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
+                        className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/25 hover:text-white"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                         Recargar
@@ -2100,22 +2083,24 @@ export default function StreamModal({
                   {!esReproductorHtml5 && (
                     <div
                       role="group"
-                      aria-label="Modo de reproductor embed"
+                      aria-label="Modo de reproducción"
                       className="inline-flex items-center rounded-lg border border-white/10 bg-[#10151E] p-0.5"
                     >
                       {[
-                        { id: "direct", label: "Directo" },
-                        { id: "sandbox", label: "Anti-Popups" },
-                        ...(buildSafeProxyEmbedUrl(fuenteActiva)
-                          ? [{ id: "proxy", label: "Túnel Proxy Pro" }]
+                        ...(canProxyEmbed
+                          ? [{ id: "proxy", label: "Modo Limpio" }]
                           : []),
+                        ...(!isNoSandboxEmbed
+                          ? [{ id: "sandbox", label: "Sin Popups" }]
+                          : []),
+                        { id: "direct", label: "Directo" },
                       ].map((m) => (
                         <button
                           key={m.id}
                           type="button"
                           data-focusable="true"
                           onClick={() => setModoEmbed(m.id)}
-                          className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                          className={`min-h-[36px] cursor-pointer whitespace-nowrap rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
                             modoEmbed === m.id
                               ? m.id === "proxy"
                                 ? "bg-emerald-400 text-zinc-950"
@@ -2138,7 +2123,7 @@ export default function StreamModal({
                           (prev) => (prev + 1) % fuentesFiltradas.length
                         );
                       }}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
+                      className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
                     >
                       Siguiente servidor
                     </button>
@@ -2149,10 +2134,9 @@ export default function StreamModal({
                       data-focusable="true"
                       onClick={() => {
                         setIframeAviso("");
-                        setProxyBlockedHost(null);
                         setIframeReloadKey((k) => k + 1);
                       }}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
+                      className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#141A24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       Recargar
@@ -2164,28 +2148,13 @@ export default function StreamModal({
                     data-focusable="true"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
                   >
                     Abrir fuente original
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 </div>
               </div>
-
-              {!esReproductorHtml5 && (
-                <div className="space-y-1.5 rounded-lg border border-white/8 bg-[#10151E] px-3 py-2 text-xs text-zinc-400">
-                  <p>
-                    {modoEmbed === "proxy"
-                      ? "Túnel Proxy Pro activo (sin sandbox bloqueante; filtro anti-anuncios y bloqueo de popups en tiempo real). Si la fuente muestra «Verification failed» o no arranca, pulsa «Siguiente servidor» o «Directo»."
-                      : modoEmbed === "sandbox"
-                      ? "Modo Anti-Popups activo. Si tu operadora bloquea la conexión («Se ha restablecido la conexión»), pulsa «Siguiente servidor» para usar otro túnel o prueba «Túnel Proxy Pro»."
-                      : "Modo Directo compatible (ideal para Turnstile sin bloqueo de sandbox). Si tu operadora lo bloquea o salen anuncios, cambia a «Túnel Proxy Pro» o pulsa «Siguiente servidor»."}
-                  </p>
-                  <p className="text-[11px] text-zinc-500">
-                    En Smart TV sin extensiones, los anuncios de terceros dentro del propio reproductor se bloquean a nivel de red usando AdGuard DNS o NextDNS.
-                  </p>
-                </div>
-              )}
             </div>
           )}
 

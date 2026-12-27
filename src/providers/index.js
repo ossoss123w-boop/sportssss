@@ -117,10 +117,10 @@ function rankFuente(src) {
   const is1080 = esFuente1080Real(src);
   if (isMedia && src.verificado && is1080) return 0;
   if (isMedia && src.verificado) return 1;
-  if (src.tipo === "iframe" && !isTurnstileOrIspEmbed(src) && is1080) return 2;
-  if (src.tipo === "iframe" && !isTurnstileOrIspEmbed(src)) return 3;
-  if (isMedia && is1080) return 4;
-  if (isMedia) return 5;
+  if (isMedia && is1080) return 2;
+  if (isMedia) return 3;
+  if (src.tipo === "iframe" && !isTurnstileOrIspEmbed(src) && is1080) return 4;
+  if (src.tipo === "iframe" && !isTurnstileOrIspEmbed(src)) return 5;
   if (src.tipo === "iframe" && isTurnstileOrIspEmbed(src)) return 6;
   return 7;
 }

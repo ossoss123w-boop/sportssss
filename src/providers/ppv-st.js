@@ -139,7 +139,8 @@ const provider = {
           calidad: detectQuality(`${tag} ${srcObj.uri_name || ""}`),
           idioma: mapLocaleToLang(srcObj.locale),
           exacto: true,
-          verificado: true,
+          verificado: false,
+          noSandbox: true,
         });
       };
 

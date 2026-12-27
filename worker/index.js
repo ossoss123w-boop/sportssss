@@ -231,6 +231,25 @@ const ALLOWED_HOSTS = [
   "rojadirectaenvivo.pl",
   "tarjetarojatv.online",
   "pelotalibretv.online",
+  "ppvservices.st",
+  "jwplatform.com",
+  "jwpcdn.com",
+  "jwpsrv.com",
+  "cdnpeer.net",
+  "ftlly.com",
+  "cloudfront.net",
+  "akamaized.net",
+  "akamaihd.net",
+  "fastly.net",
+  "b-cdn.net",
+  "bunnycdn.com",
+  "newkso.ru",
+  "wikihz.ru",
+  "cookiewebplay.xyz",
+  "streamtp.live",
+  "streamtp.com",
+  "streamtp11.com",
+  "streamtp12.com",
 ];
 
 /**
@@ -292,15 +311,18 @@ const BYPASS_CDN_HOSTS = new Set([
   "cdn.jsdelivr.net",
   "unpkg.com",
   "cdnjs.cloudflare.com",
+  "content.jwplatform.com",
+  "ssl.p.jwpcdn.com",
+  "cdn.clappr.io",
 ]);
 
 // Dominios de publicidad/popunder/rastreo para filtrar por URL corta (sin regex globales)
 const AD_SCRIPT_URL_RE =
-  /(?:aclib|acscdn\.com|czernik\.org|marksdespitelinear\.com|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|waterera\.net|embed\.tawk\.to|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
+  /(?:aclib|acscdn\.com|czernik\.org|marksdespitelinear\.com|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|waterera\.net|embed\.tawk\.to|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|waust\.at|disable-devtool|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com|roamersitemise\.com|daffytrainel\.com|ppof\.net|visariomedia\.com|zduqzqlvp\.com|tawxetolpu\.com|d13k7prax1yi04\.cloudfront\.net|cloud3-easiness925\.workers\.dev)/i;
 
-// Tokens breves para neutralizar scripts inline de popunders en HTMLRewriter
+// Tokens breves para neutralizar scripts inline de popunders y trampas anti-sandbox en HTMLRewriter
 const AD_INLINE_TOKEN_RE =
-  /(?:ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|runPop|runAutoTag|aclib|popads|exoclick|juicyads|puJsDomain|openWindowIFrame|openWindowA|disable-devtool|embed\.tawk\.to|waterera\.net|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com)/i;
+  /(?:ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|runPop|runAutoTag|aclib|popads|exoclick|juicyads|puJsDomain|openWindowIFrame|openWindowA|disable-devtool|embed\.tawk\.to|waterera\.net|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|ADCASH_ZONE_ID|first-click-ad|COUNTRY_LINKS|hasAttribute\(["']sandbox["']\)|\/block\.html)/i;
 
 // Tokens exactos de clase CSS (comparación mediante Set, nunca subcadenas)
 // Esto evita falsos positivos como header, load, loading, shadow, fade o read.
@@ -958,9 +980,10 @@ function rewriteM3u8Manifest(
 // 6. Sanitizador HTMLRewriter en streaming (una pasada) + shim anti-popups
 // -----------------------------------------------------------------------------
 
-function buildRuntimeProxyShim(effectiveUrl, proxyOrigin, referer, proxySegments = false) {
+function buildRuntimeProxyShim(effectiveUrl, proxyOrigin, referer, proxySegments = false, parentOrigin = "") {
   const safeUrl = JSON.stringify(effectiveUrl);
   const safeProxyOrigin = JSON.stringify(proxyOrigin || "");
+  const safeParentOrigin = JSON.stringify(parentOrigin || proxyOrigin || "*");
   const safeRef = JSON.stringify(referer || effectiveUrl);
   const safeProxySegments = proxySegments ? "true" : "false";
 
@@ -968,13 +991,14 @@ function buildRuntimeProxyShim(effectiveUrl, proxyOrigin, referer, proxySegments
 var UPSTREAM_URL=${safeUrl};
 var UPSTREAM_ORIGIN=(function(){try{return new URL(UPSTREAM_URL).origin}catch(e){return""}})();
 var PROXY_ORIGIN=${safeProxyOrigin}||(typeof window!=="undefined"?window.location.origin:"");
+var PARENT_ORIGIN=${safeParentOrigin}||PROXY_ORIGIN||"*";
 var UPSTREAM_REF=${safeRef};
 var PROXY_SEGMENTS=${safeProxySegments};
 var SEGMENT_RE=/\\.(?:ts|m4s|aac|mp4|cmfv|cmfa)(?:$|\\?|#)/i;
 var PLAYLIST_RE=/\\.m3u8(?:$|\\?|#)/i;
-var BYPASS_RE=/(?:challenges\\.cloudflare\\.com|fonts\\.googleapis\\.com|fonts\\.gstatic\\.com|cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com)/i;
-var AD_URL_RE=/(?:aclib|acscdn\\.com|czernik\\.org|marksdespitelinear\\.com|profitableratecpmnetwork\\.com|livenswhacked\\.com|vbcojhroxkoaf\\.online|waterera\\.net|embed\\.tawk\\.to|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\\.com|magsrv\\.com|onclickalgo\\.com|popunder\\.net|tsyndicate\\.com|trafficjunky\\.net|trafficstars\\.com|ero-advertising|popmyads|bidgear|adnxs\\.com|wyylde|top-vpn|capitalhospitals\\.org|imasdk\\.googleapis\\.com|pubads\\.g\\.doubleclick|betteradsystem|a-ads\\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\\.ai|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|taboola\\.com|outbrain\\.com)/i;
-var POP_FN_RE=/(?:ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|window\\.open|_blank|popunder|runPop|aclib|popads|exoclick|puJsDomain|openWindowIFrame|openWindowA|top\\.location|parent\\.location|clickCount|click_count|popCount|adCount|openTab|newTab|waterera|tawk\\.to)/i;
+var BYPASS_RE=/(?:challenges\\.cloudflare\\.com|fonts\\.googleapis\\.com|fonts\\.gstatic\\.com|cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com|content\\.jwplatform\\.com|ssl\\.p\\.jwpcdn\\.com|cdn\\.clappr\\.io)/i;
+var AD_URL_RE=/(?:aclib|acscdn\\.com|czernik\\.org|marksdespitelinear\\.com|profitableratecpmnetwork\\.com|livenswhacked\\.com|vbcojhroxkoaf\\.online|waterera\\.net|embed\\.tawk\\.to|runpop|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\\.com|magsrv\\.com|onclickalgo\\.com|popunder\\.net|tsyndicate\\.com|trafficjunky\\.net|trafficstars\\.com|ero-advertising|popmyads|bidgear|adnxs\\.com|wyylde|top-vpn|capitalhospitals\\.org|imasdk\\.googleapis\\.com|pubads\\.g\\.doubleclick|betteradsystem|a-ads\\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\\.ai|llvpn\\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\\.com|waust\\.at|disable-devtool|doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|taboola\\.com|outbrain\\.com|roamersitemise\\.com|daffytrainel\\.com|ppof\\.net|visariomedia\\.com|zduqzqlvp\\.com|tawxetolpu\\.com|d13k7prax1yi04\\.cloudfront\\.net|cloud3-easiness925\\.workers\\.dev)/i;
+var POP_FN_RE=/(?:ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|window\\.open|_blank|popunder|runPop|aclib|popads|exoclick|puJsDomain|openWindowIFrame|openWindowA|top\\.location|parent\\.location|clickCount|click_count|popCount|adCount|openTab|newTab|waterera|tawk\\.to|first-click-ad|ADCASH_ZONE_ID)/i;
 var discoveredHls={};
 function notifyHlsDiscovered(absUrl){
   try{
@@ -983,17 +1007,20 @@ function notifyHlsDiscovered(absUrl){
     if(discoveredHls[absUrl])return;
     discoveredHls[absUrl]=true;
     if(window.parent&&window.parent!==window){
-      var tgtOrigin=PROXY_ORIGIN||(typeof window!=="undefined"?window.location.origin:"");
-      if(tgtOrigin){
-        window.parent.postMessage({type:"bm:hls-discovered",streamUrl:absUrl,referer:UPSTREAM_URL||UPSTREAM_REF},tgtOrigin);
-      }
+      var tgtOrigin=PARENT_ORIGIN||PROXY_ORIGIN||"*";
+      window.parent.postMessage({type:"bm:hls-discovered",streamUrl:absUrl,referer:UPSTREAM_URL||UPSTREAM_REF},tgtOrigin);
     }
   }catch(e){}
 }
 
-// 1) window.open bloqueado de forma no configurable + ocultación de frameElement + bloqueo target/_blank en <a>
+// 1) window.open bloqueado de forma no configurable + ocultación de frameElement + referrer real + bloqueo target/_blank en <a>
 try{
   Object.defineProperty(window,"frameElement",{get:function(){return null;},configurable:true});
+}catch(e){}
+try{
+  if(UPSTREAM_REF||UPSTREAM_ORIGIN){
+    Object.defineProperty(document,"referrer",{get:function(){return UPSTREAM_REF||(UPSTREAM_ORIGIN+"/");},configurable:true});
+  }
 }catch(e){}
 try{
   var noopOpen=function(){return null;};
@@ -1202,6 +1229,21 @@ if(typeof HTMLScriptElement!=="undefined")hookSrcProp(HTMLScriptElement,false);
 if(typeof HTMLIFrameElement!=="undefined")hookSrcProp(HTMLIFrameElement,true);
 if(typeof HTMLSourceElement!=="undefined")hookSrcProp(HTMLSourceElement,false);
 if(typeof HTMLVideoElement!=="undefined")hookSrcProp(HTMLVideoElement,false);
+try{
+  if(typeof MutationObserver!=="undefined"){
+    var mediaMo=new MutationObserver(function(muts){
+      for(var i=0;i<muts.length;i++){
+        var t=muts[i].target;
+        if(t&&(t.tagName==="VIDEO"||t.tagName==="SOURCE")){
+          var s=t.getAttribute("src")||t.currentSrc||"";
+          var abs=toUpstreamAbs(s);
+          if(abs&&PLAYLIST_RE.test(abs))notifyHlsDiscovered(abs);
+        }
+      }
+    });
+    mediaMo.observe(document.documentElement,{attributes:true,attributeFilter:["src"],subtree:true});
+  }
+}catch(e){}
 
 // Bloquear beacons publicitarios
 try{
@@ -1415,7 +1457,7 @@ function hasDataAdAttribute(el) {
   return false;
 }
 
-function rewriteHtmlAttrUrl(rawVal, effectiveUrl, proxyOrigin, referer, { isIframe = false, proxySegments = false } = {}) {
+function rewriteHtmlAttrUrl(rawVal, effectiveUrl, proxyOrigin, referer, { isIframe = false, proxySegments = false, dropUnlisted = false } = {}) {
   const val = String(rawVal || "").trim();
   if (
     !val ||
@@ -1440,6 +1482,10 @@ function rewriteHtmlAttrUrl(rawVal, effectiveUrl, proxyOrigin, referer, { isIfra
       return abs;
     }
 
+    if (dropUnlisted && !isPlaylist && !isIframe && !isHostInAllowlist(host)) {
+      return "";
+    }
+
     const endpoint = isPlaylist ? "/api/hls" : "/api/proxy";
     const refParam = encodeURIComponent(effectiveUrl || referer || u.origin);
     let out = `${proxyOrigin}${endpoint}?url=${encodeURIComponent(abs)}&ref=${refParam}`;
@@ -1453,6 +1499,7 @@ function rewriteHtmlAttrUrl(rawVal, effectiveUrl, proxyOrigin, referer, { isIfra
 
 function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, referer, options = {}) {
   const proxySegments = Boolean(options.proxySegments);
+  const parentOrigin = options.parentOrigin || proxyOrigin;
   const baseHref = (() => {
     try {
       const u = new URL(effectiveUrl);
@@ -1462,7 +1509,7 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
     }
   })();
 
-  const shimTag = buildRuntimeProxyShim(effectiveUrl, proxyOrigin, referer, proxySegments);
+  const shimTag = buildRuntimeProxyShim(effectiveUrl, proxyOrigin, referer, proxySegments, parentOrigin);
   let shimInjected = false;
   let hasBase = false;
   let inScript = false;
@@ -1494,8 +1541,9 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
           el.before(shimTag, { html: true });
         }
 
-        // Eliminar <ins> publicitarios
-        if (tag === "ins") {
+        // Eliminar <ins> publicitarios y overlays de primer clic conocidos
+        const idAttr = (el.getAttribute("id") || "").toLowerCase();
+        if (tag === "ins" || idAttr === "first-click-ad" || idAttr.includes("click-ad")) {
           el.remove();
           return;
         }
@@ -1567,6 +1615,7 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
           }
           const rewritten = rewriteHtmlAttrUrl(src, effectiveUrl, proxyOrigin, referer, {
             proxySegments,
+            dropUnlisted: true,
           });
           if (!rewritten) {
             scriptRemoved = true;
@@ -1640,11 +1689,16 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
         if (rel.includes("preconnect") || rel.includes("dns-prefetch")) return;
         const rewritten = rewriteHtmlAttrUrl(href, effectiveUrl, proxyOrigin, referer, {
           proxySegments,
+          dropUnlisted: true,
         });
-        if (rewritten) el.setAttribute("href", rewritten);
+        if (!rewritten) {
+          el.remove();
+          return;
+        }
+        el.setAttribute("href", rewritten);
       },
     })
-    // 7) <iframe>: reescribir src/data-src con &embed=1
+    // 7) <iframe>: reescribir src/data-src con &embed=1 (si host es publicitario o no está permitido, eliminar el sub-iframe ad)
     .on("iframe", {
       element(el) {
         for (const attr of ["src", "data-src"]) {
@@ -1653,6 +1707,15 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
           if (AD_SCRIPT_URL_RE.test(val)) {
             el.remove();
             return;
+          }
+          try {
+            const subU = new URL(val, effectiveUrl);
+            if (!isHostInAllowlist(subU.hostname)) {
+              el.remove();
+              return;
+            }
+          } catch {
+            // ignorar URL no parseable
           }
           const rewritten = rewriteHtmlAttrUrl(val, effectiveUrl, proxyOrigin, referer, {
             isIframe: true,
@@ -1665,12 +1728,18 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
     // 8) <source>, <video>, <img>: reescribir src/data-src/poster respetando modo económico
     .on("source, video, img", {
       element(el) {
+        const isImg = el.tagName.toLowerCase() === "img";
         for (const attr of ["src", "data-src", "poster"]) {
           const val = el.getAttribute(attr);
           if (!val) continue;
           const rewritten = rewriteHtmlAttrUrl(val, effectiveUrl, proxyOrigin, referer, {
             proxySegments,
+            dropUnlisted: isImg,
           });
+          if (!rewritten && isImg) {
+            el.remove();
+            return;
+          }
           if (rewritten) el.setAttribute(attr, rewritten);
         }
       },
@@ -2106,11 +2175,88 @@ export default {
     const origin = request.headers.get("Origin") || "";
     const corsHeaders = buildCorsHeaders(origin, workerOrigin);
 
-    if (!url.pathname.startsWith("/api/")) {
-      if (env && env.ASSETS && typeof env.ASSETS.fetch === "function") {
-        return env.ASSETS.fetch(request);
+    let routedPath = url.pathname;
+    let targetUrl = url.searchParams.get("url") || "";
+    let referer = url.searchParams.get("ref") || "";
+    let embedMode = url.searchParams.get("embed") === "1";
+    let proxySegments = url.searchParams.get("full") === "1";
+
+    const isKnownApiRoute =
+      routedPath === "/api/proxy" ||
+      routedPath === "/api/hls" ||
+      routedPath === "/api/health" ||
+      routedPath === "/api/ranking";
+
+    if (!isKnownApiRoute) {
+      const isOwnAppPath =
+        routedPath === "/" ||
+        routedPath === "/index.html" ||
+        routedPath === "/canales" ||
+        routedPath === "/manifest.webmanifest" ||
+        routedPath === "/favicon.ico" ||
+        routedPath.startsWith("/assets/") ||
+        routedPath.startsWith("/app-icon") ||
+        routedPath.startsWith("/@") ||
+        routedPath.startsWith("/src/");
+
+      let bridgedUpstream = "";
+      let bridgedReferer = "";
+      if (!isOwnAppPath) {
+        const reqRef = request.headers.get("Referer") || "";
+        if (reqRef.startsWith(`${workerOrigin}/api/proxy`)) {
+          try {
+            const refParsed = new URL(reqRef);
+            const upstreamBase = refParsed.searchParams.get("url") || "";
+            if (upstreamBase && /^https?:\/\//i.test(upstreamBase)) {
+              const relSub = routedPath.startsWith("/api/")
+                ? routedPath.slice(5)
+                : routedPath;
+              bridgedUpstream = new URL(`${relSub}${url.search}`, upstreamBase).toString();
+              bridgedReferer = upstreamBase;
+            }
+          } catch {
+            bridgedUpstream = "";
+          }
+        }
       }
-      return jsonResponse({ error: "Ruta no encontrada" }, 404, corsHeaders);
+
+      if (bridgedUpstream) {
+        const checkBridge = validateProxyTarget(bridgedUpstream, workerOrigin);
+        if (!checkBridge.ok) {
+          return jsonResponse(
+            { error: checkBridge.error, rejectedHost: checkBridge.rejectedHost || "" },
+            checkBridge.status || 403,
+            corsHeaders
+          );
+        }
+        const secDest = request.headers.get("Sec-Fetch-Dest") || "";
+        if (
+          request.method === "GET" &&
+          (secDest === "script" || /\.(?:mjs|js)(?:$|\?)/i.test(bridgedUpstream))
+        ) {
+          const destUrl = `${workerOrigin}/api/proxy?url=${encodeURIComponent(
+            bridgedUpstream
+          )}&ref=${encodeURIComponent(bridgedReferer)}`;
+          return new Response(null, {
+            status: 302,
+            headers: {
+              ...corsHeaders,
+              Location: destUrl,
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+        routedPath = PLAYLIST_EXT_RE.test(bridgedUpstream) ? "/api/hls" : "/api/proxy";
+        targetUrl = bridgedUpstream;
+        referer = bridgedReferer;
+        embedMode = false;
+        proxySegments = false;
+      } else if (!routedPath.startsWith("/api/")) {
+        if (env && env.ASSETS && typeof env.ASSETS.fetch === "function") {
+          return env.ASSETS.fetch(request);
+        }
+        return jsonResponse({ error: "Ruta no encontrada" }, 404, corsHeaders);
+      }
     }
 
     // Preflight CORS
@@ -2134,7 +2280,7 @@ export default {
       );
     }
 
-    if (url.pathname === "/api/health") {
+    if (routedPath === "/api/health") {
       const validTargets = HEALTH_TARGETS.filter((t) => isValidHealthUrl(t.healthUrl)).length;
       return jsonResponse(
         {
@@ -2158,21 +2304,16 @@ export default {
       );
     }
 
-    if (url.pathname === "/api/ranking") {
+    if (routedPath === "/api/ranking") {
       if (request.method !== "GET" && request.method !== "HEAD") {
         return jsonResponse({ error: "Método no permitido" }, 405, corsHeaders);
       }
       return handleRanking(request, env, ctx, corsHeaders, isWorkersDev);
     }
 
-    if (url.pathname !== "/api/proxy" && url.pathname !== "/api/hls") {
+    if (routedPath !== "/api/proxy" && routedPath !== "/api/hls") {
       return jsonResponse({ error: "Ruta API no encontrada" }, 404, corsHeaders);
     }
-
-    const targetUrl = url.searchParams.get("url") || "";
-    const referer = url.searchParams.get("ref") || "";
-    const embedMode = url.searchParams.get("embed") === "1";
-    const proxySegments = url.searchParams.get("full") === "1";
 
     if (!targetUrl) {
       return jsonResponse({ error: "Falta parámetro ?url=" }, 400, corsHeaders);
@@ -2181,7 +2322,7 @@ export default {
     const initialCheck = validateProxyTarget(targetUrl, workerOrigin);
     if (!initialCheck.ok) {
       return proxyBlockedResponse(initialCheck, {
-        embedMode: url.pathname === "/api/proxy" && embedMode,
+        embedMode: routedPath === "/api/proxy" && embedMode,
         workerOrigin,
         request,
         corsHeaders,
@@ -2192,7 +2333,7 @@ export default {
       const clientUa = request.headers.get("User-Agent") || "";
       const clientLang = request.headers.get("Accept-Language") || "";
 
-      if (url.pathname === "/api/hls") {
+      if (routedPath === "/api/hls") {
         if (request.method !== "GET" && request.method !== "HEAD") {
           return jsonResponse({ error: "Método no permitido" }, 405, corsHeaders);
         }
@@ -2422,6 +2563,7 @@ export default {
         return sanitizeAndRewriteHtmlResponse(limitedUpstream, effectiveUrl, workerOrigin, referer, {
           corsHeaders,
           proxySegments,
+          parentOrigin: resolveAllowedParentOrigin(request, workerOrigin),
         });
       }
 

@@ -4,7 +4,7 @@ const PLAYER_URL_HINT =
   /(embed|player|playstream|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max|publicvm\.com|splayer)/i;
 
 const NOISE_URL_HINT =
-  /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org|waterera\.net|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|marksdespitelinear\.com|top-vpn|wyylde|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|disable-devtool)/i;
+  /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org|waterera\.net|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|marksdespitelinear\.com|top-vpn|wyylde|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|disable-devtool|roamersitemise\.com|daffytrainel\.com|ppof\.net|visariomedia\.com|zduqzqlvp\.com|tawxetolpu\.com|cloud3-easiness925\.workers\.dev|\/block\.html)/i;
 
 const ARABIC_TEAM_ALIASES = {
   "real madrid": ["ريال مدريد", "الريال"],
@@ -442,6 +442,27 @@ export async function unwrapUrlToHls(
     if (signal?.aborted) return;
     if (!url || seen.has(url) || depth > 4 || !isCloudflareSafeUrl(url)) return;
     seen.add(url);
+
+    // Desempaquetar wrappers tipo /embed/eventos.html?r=<base64>
+    try {
+      const parsedU = new URL(url);
+      for (const paramKey of ["r", "u", "url", "src", "stream"]) {
+        const rawParam = parsedU.searchParams.get(paramKey);
+        if (rawParam && /^[A-Za-z0-9+/=_-]{16,}$/.test(rawParam)) {
+          try {
+            const b64 = rawParam.replace(/-/g, "+").replace(/_/g, "/");
+            const decoded = atob(b64).trim();
+            if (/^https?:\/\//i.test(decoded) && isCloudflareSafeUrl(decoded) && !NOISE_URL_HINT.test(decoded)) {
+              await walk(decoded, url, depth + 1);
+            }
+          } catch {
+            // ignorar base64 no válido
+          }
+        }
+      }
+    } catch {
+      // ignorar URL no parseable
+    }
 
     if (/\.m3u8(\?|$)/i.test(url)) {
       results.push(
