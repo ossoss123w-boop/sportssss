@@ -24,30 +24,18 @@ import adstrim from "./adstrim.js";
 import futbolenvivo from "./futbolenvivo.js";
 import kooraLiveTv from "./koora-live-tv.js";
 import yallaKooraArabia from "./yalla-koora-arabia.js";
-import streamedGlobal from "./streamed-global.js";
-import rbtvGlobal from "./rbtv-global.js";
-import latamLibre from "./latam-libre.js";
-import arabKooraMax from "./arab-koora-max.js";
-import livetvSx from "./livetv-sx.js";
 import { probeHlsSource } from "./_extractor.js";
 import { fetchProviderRanking } from "../utils/network.js";
-import { getMappedChannelsForEvent } from "../services/broadcasterMap.js";
-import { TV_CHANNELS_24_7, resolverCanalTv24 } from "../services/tvChannels.js";
 
 export const PROVEEDORES = [
-  livetvSx,
-  pelotaLibre,
-  tarjetarojatv,
   ppvSt,
   adstrim,
+  pelotaLibre,
   futbolLibre,
   futbolenvivo,
   rojadirecta,
   pirlotv,
-  latamLibre,
-  arabKooraMax,
-  streamedGlobal,
-  rbtvGlobal,
+  tarjetarojatv,
   yallaShoot,
   kooralive,
   kora4live,
@@ -110,25 +98,31 @@ export function porDeporte(deporte) {
   );
 }
 
-function esFuenteVideoPuro(src) {
-  return Boolean(src && (src.tipo === "hls" || src.tipo === "html5") && (src.url || src.rawUrl));
-}
-
 function esFuente1080Real(src) {
   if ((src.maxHeight || 0) >= 1080) return true;
   const c = String(src.calidad || "").toUpperCase();
   return c === "4K" || c === "2160P" || c === "1080P" || c === "FHD";
 }
 
+const TURNSTILE_OR_ISP_RESET_RE = /(?:dembed\.st|dlstreams\.pk|thedaddy\.)/i;
+
+function isTurnstileOrIspEmbed(src) {
+  if (!src) return false;
+  if (src.proveedorId === "daddylive") return true;
+  return TURNSTILE_OR_ISP_RESET_RE.test(src.rawUrl || src.url || "");
+}
+
 function rankFuente(src) {
   const isMedia = src.tipo === "hls" || src.tipo === "html5";
-  if (!isMedia) return 99;
   const is1080 = esFuente1080Real(src);
-  const eqOffset = src.esCanalEquivalente ? 4 : 0;
-  if (src.verificado && is1080) return 0 + eqOffset;
-  if (src.verificado) return 1 + eqOffset;
-  if (is1080) return 2 + eqOffset;
-  return 3 + eqOffset;
+  if (isMedia && src.verificado && is1080) return 0;
+  if (isMedia && src.verificado) return 1;
+  if (src.tipo === "iframe" && !isTurnstileOrIspEmbed(src) && is1080) return 2;
+  if (src.tipo === "iframe" && !isTurnstileOrIspEmbed(src)) return 3;
+  if (isMedia && is1080) return 4;
+  if (isMedia) return 5;
+  if (src.tipo === "iframe" && isTurnstileOrIspEmbed(src)) return 6;
+  return 7;
 }
 
 function rankCalidad(src) {
@@ -144,18 +138,8 @@ function rankCalidad(src) {
 }
 
 function rankProveedor1080(proveedorId = "") {
+  if (proveedorId === "ppv-st" || proveedorId === "adstrim") return 0;
   if (
-    proveedorId === "livetv-sx" ||
-    proveedorId === "streamed-global" ||
-    proveedorId === "ppv-st" ||
-    proveedorId === "adstrim"
-  ) {
-    return 0;
-  }
-  if (
-    proveedorId === "latam-libre" ||
-    proveedorId === "arab-koora-max" ||
-    proveedorId === "rbtv-global" ||
     proveedorId === "tarjetarojatv" ||
     proveedorId === "pelota-libre" ||
     proveedorId === "futbol-libre" ||
@@ -171,7 +155,7 @@ function rankProveedor1080(proveedorId = "") {
   ) {
     return 1;
   }
-  if (proveedorId === "daddylive") return 3;
+  if (proveedorId === "daddylive") return 5;
   return 2;
 }
 
@@ -240,82 +224,27 @@ function setCachedEventSources(key, fuentes) {
 }
 
 function sortFuentesList(fuentes) {
-  return [...fuentes]
-    .filter(esFuenteVideoPuro)
-    .sort((a, b) => {
-      const tierDiff = rankFuente(a) - rankFuente(b);
-      if (tierDiff !== 0) return tierDiff;
-      const calDiff = rankCalidad(a) - rankCalidad(b);
-      if (calDiff !== 0) return calDiff;
-      const scoreDiff = (b.rankingScore ?? -1) - (a.rankingScore ?? -1);
-      if (scoreDiff !== 0) return scoreDiff;
-      const provDiff = rankProveedor1080(a.proveedorId) - rankProveedor1080(b.proveedorId);
-      if (provDiff !== 0) return provDiff;
-      return (a.mirrorJitter ?? 0) - (b.mirrorJitter ?? 0);
-    });
-}
-
-/**
- * Resuelve canales emisores oficiales equivalentes (beIN Sports, Movistar, DAZN, SSC, Sky, etc.)
- * para la competición/deporte del evento en el idioma solicitado, devolviendo solo vídeo HLS puro.
- */
-export async function resolveLanguageBroadcasters(evento, targetLang = "ALL", options = {}) {
-  const { signal = null, onRejectedHost = null, limitPerLang = 3 } = options;
-  if (!evento || signal?.aborted) return [];
-
-  const channels = getMappedChannelsForEvent(evento, TV_CHANNELS_24_7, targetLang, limitPerLang);
-  if (channels.length === 0) return [];
-
-  const resolved = await Promise.allSettled(
-    channels.map(async (ch) => {
-      if (signal?.aborted) return [];
-      const list = await Promise.race([
-        resolverCanalTv24(ch, { signal, onRejectedHost }),
-        new Promise((resolve) => setTimeout(() => resolve([]), 4500)),
-      ]);
-      return (Array.isArray(list) ? list : [])
-        .filter(esFuenteVideoPuro)
-        .map((src) => ({
-          ...src,
-          canal: ch.nombre,
-          proveedor: src.proveedor || "Emisora Oficial HD",
-          idioma: ch.mappedLang || ch.idioma || src.idioma || "EN",
-          esCanalEquivalente: true,
-          mirrorJitter: Math.random(),
-        }));
-    })
-  );
-
-  const out = [];
-  const seen = new Set();
-  for (const r of resolved) {
-    if (r.status !== "fulfilled") continue;
-    for (const src of r.value) {
-      const clave = normalizeDedupeUrl(src.rawUrl || src.url);
-      if (clave && !seen.has(clave)) {
-        seen.add(clave);
-        out.push(src);
-      }
-    }
-  }
-  return sortFuentesList(out);
+  return [...fuentes].sort((a, b) => {
+    const tierDiff = rankFuente(a) - rankFuente(b);
+    if (tierDiff !== 0) return tierDiff;
+    const calDiff = rankCalidad(a) - rankCalidad(b);
+    if (calDiff !== 0) return calDiff;
+    const scoreDiff = (b.rankingScore ?? -1) - (a.rankingScore ?? -1);
+    if (scoreDiff !== 0) return scoreDiff;
+    return rankProveedor1080(a.proveedorId) - rankProveedor1080(b.proveedorId);
+  });
 }
 
 const FAST_PRIORITY_IDS = new Set([
-  "livetv-sx",
-  "pelota-libre",
-  "tarjetarojatv",
+  "daddylive",
   "ppv-st",
   "adstrim",
+  "tarjetarojatv",
+  "pelota-libre",
   "futbol-libre",
   "futbolenvivo",
   "rojadirecta",
   "pirlotv",
-  "latam-libre",
-  "arab-koora-max",
-  "streamed-global",
-  "rbtv-global",
-  "daddylive",
   "yalla-shoot",
   "kooralive",
   "kora4live",
@@ -357,14 +286,13 @@ export async function buscarFuentesEvento(evento, options = {}) {
   const appendBatchResults = (items = []) => {
     let added = false;
     for (const f of items) {
-      if (!esFuenteVideoPuro(f)) continue;
+      // Deduplicación estricta por URL normalizada preservando respaldos de la misma calidad
       const clave = normalizeDedupeUrl(f.rawUrl || f.url);
       if (clave && !vistas.has(clave)) {
         vistas.add(clave);
         fuentes.push({
           ...f,
           rankingScore: getProviderScore(rankingMap, f.proveedorId),
-          mirrorJitter: typeof f.mirrorJitter === "number" ? f.mirrorJitter : Math.random(),
         });
         added = true;
       }
@@ -374,8 +302,8 @@ export async function buscarFuentesEvento(evento, options = {}) {
     }
   };
 
-  // 2 oleadas rápidas de extracción pura exclusivamente de señales reales del partido
-  const WAVE_SIZE = 15;
+  // 2 oleadas rápidas con streaming en vivo según responde cada proveedor (~1-3 s los primeros)
+  const WAVE_SIZE = 13;
   for (let i = 0; i < candidatos.length; i += WAVE_SIZE) {
     if (signal?.aborted) return [];
     const wave = candidatos.slice(i, i + WAVE_SIZE);
@@ -396,15 +324,15 @@ export async function buscarFuentesEvento(evento, options = {}) {
 
   if (signal?.aborted) return [];
 
-  // Sondear hasta 14 candidatos HLS en paralelo con timeout corto (2.5 s) para confirmar 1080p sin frenar
+  // Sondear hasta 12 candidatos HLS en paralelo con timeout corto (2.5 s) para confirmar 1080p sin frenar
   const hlsIndices = [];
   fuentes.forEach((f, idx) => {
-    if (f.tipo === "hls" && !f.verificado && hlsIndices.length < 14) {
+    if (f.tipo === "hls" && hlsIndices.length < 12) {
       hlsIndices.push(idx);
     }
   });
 
-  const PROBE_BATCH = 7;
+  const PROBE_BATCH = 6;
   for (let i = 0; i < hlsIndices.length; i += PROBE_BATCH) {
     if (signal?.aborted) return [];
     const slice = hlsIndices.slice(i, i + PROBE_BATCH);

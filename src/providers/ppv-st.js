@@ -1,6 +1,6 @@
 import {
   buildProxyUrl,
-  extractCleanStreamsOnWorker,
+  detectQuality,
   isCloudflareSafeUrl,
   scoreStrictEventMatch,
 } from "./_extractor.js";
@@ -63,19 +63,19 @@ const provider = {
     try {
       let json = null;
       try {
-        const directResp = await fetchWithTimeout(PPV_API, {}, 4200, signal);
+        const directResp = await fetchWithTimeout(PPV_API, {}, 4500, signal);
         if (directResp.ok) {
           json = await directResp.json();
         }
       } catch {
-        // respaldo vía proxy abajo
+        // fallback to proxy below
       }
 
       if (!json && !signal?.aborted) {
         const proxyResp = await fetchWithTimeout(
           buildProxyUrl(PPV_API, this.origen),
           {},
-          5000,
+          5500,
           signal
         );
         if (proxyResp.status === 403) {
@@ -117,44 +117,42 @@ const provider = {
       candidates.sort((a, b) => b.score - a.score);
       if (candidates.length === 0) return [];
 
-      const extractTargets = [];
+      const out = [];
       const seen = new Set();
 
-      const pushCandidate = (srcObj, fallbackTag = "") => {
-        const embedUrl = srcObj?.iframe || srcObj?.m3u8;
+      const pushEmbed = (srcObj, fallbackTag = "") => {
+        const embedUrl = srcObj?.iframe;
         if (!embedUrl || !isCloudflareSafeUrl(embedUrl) || seen.has(embedUrl)) {
           return;
         }
         seen.add(embedUrl);
         const tag = srcObj.source_tag || fallbackTag || "PPV.st HD";
         const cleanCanal = tag.replace(/^(HD|SD|FHD)\s*\|\s*/i, "").trim() || tag;
-        extractTargets.push({
+        out.push({
+          proveedorId: this.id,
+          proveedor: this.nombre,
+          canal: cleanCanal,
+          tipo: "iframe",
           url: embedUrl,
-          ref: "https://ppv.st/",
-          label: cleanCanal,
+          rawUrl: embedUrl,
+          referer: "https://ppv.st/",
+          calidad: detectQuality(`${tag} ${srcObj.uri_name || ""}`),
           idioma: mapLocaleToLang(srcObj.locale),
+          exacto: true,
+          verificado: true,
         });
       };
 
       for (const { item } of candidates.slice(0, 2)) {
-        pushCandidate(item, item.tag);
+        pushEmbed(item, item.tag);
         if (Array.isArray(item.substreams)) {
           for (const sub of item.substreams) {
-            pushCandidate(sub, item.tag);
+            pushEmbed(sub, item.tag);
           }
         }
       }
 
-      if (extractTargets.length === 0 || signal?.aborted) return [];
-
-      return extractCleanStreamsOnWorker(
-        extractTargets.slice(0, 6),
-        this,
-        "PPV.st HD",
-        "EN",
-        true,
-        options
-      );
+      return out.slice(0, 8);
     } catch {
       return [];
     }

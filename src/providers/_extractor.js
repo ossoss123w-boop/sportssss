@@ -1,10 +1,10 @@
 import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
 const PLAYER_URL_HINT =
-  /(embed|player|playstream|webplayer2|tvp69|azplay59|aliez|livetv|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max|publicvm\.com|splayer)/i;
+  /(embed|player|playstream|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max|publicvm\.com|splayer)/i;
 
 const NOISE_URL_HINT =
-  /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org|waterera\.net|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|marksdespitelinear\.com|top-vpn|wyylde|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|disable-devtool|roamersitemise\.com|daffytrainel\.com|ppof\.net|visariomedia\.com|zduqzqlvp\.com|tawxetolpu\.com|cloud3-easiness925\.workers\.dev|\/block\.html)/i;
+  /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org|waterera\.net|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|marksdespitelinear\.com|top-vpn|wyylde|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|disable-devtool)/i;
 
 const ARABIC_TEAM_ALIASES = {
   "real madrid": ["ريال مدريد", "الريال"],
@@ -250,7 +250,7 @@ export function extractEmbedSourcesFromHtml(
   // Decode escaped URLs (e.g. https:\/\/cdn.example.com\/live\/stream.m3u8)
   const normalizedHtml = html.replace(/\\\//g, "/");
 
-  const m3u8Regex = /["'`]((?:https?:)?\/\/[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
+  const m3u8Regex = /["'`](https?:\/\/[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
   let match;
   while ((match = m3u8Regex.exec(normalizedHtml)) !== null) {
     pushCandidate(match[1], "m3u8", "hls");
@@ -258,12 +258,12 @@ export function extractEmbedSourcesFromHtml(
 
   // Player config literals (file/source/hls/STREAM_URL/manifestUrl) including relative .m3u8 paths
   const configMediaRegex =
-    /(?:file|source|src|hls(?:_?url)?|stream(?:_?url)?|manifest(?:_?url)?|playlist(?:_?url)?|url)\s*[:=]\s*["'`]((?:(?:https?:)?\/\/|\/)[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
+    /(?:file|source|src|hls(?:_?url)?|stream(?:_?url)?|manifest(?:_?url)?|playlist(?:_?url)?|url)\s*[:=]\s*["'`]((?:https?:\/\/|\/)[^"'`\s<>]+\.m3u8(?:\?[^"'`\s<>]*)?)["'`]/gi;
   while ((match = configMediaRegex.exec(normalizedHtml)) !== null) {
     pushCandidate(match[1], "player config m3u8", "hls");
   }
 
-  const videoFileRegex = /["'`]((?:https?:)?\/\/[^"'`\s<>]+\.(?:mp4|webm)(?:\?[^"'`\s<>]*)?)["'`]/gi;
+  const videoFileRegex = /["'`](https?:\/\/[^"'`\s<>]+\.(?:mp4|webm)(?:\?[^"'`\s<>]*)?)["'`]/gi;
   while ((match = videoFileRegex.exec(normalizedHtml)) !== null) {
     pushCandidate(match[1], "html5", "html5");
   }
@@ -273,7 +273,7 @@ export function extractEmbedSourcesFromHtml(
   while ((match = atobRegex.exec(html)) !== null) {
     try {
       const decoded = atob(match[1]).trim();
-      if (/^(?:https?:\/\/|\/\/[a-z0-9_.-]|\/[a-z0-9_.-])/i.test(decoded)) {
+      if (/^(?:https?:\/\/|\/[a-z0-9_.-])/i.test(decoded)) {
         pushCandidate(decoded, "atob embed");
       }
     } catch {
@@ -287,7 +287,7 @@ export function extractEmbedSourcesFromHtml(
     while ((match = base64VarRegex.exec(html)) !== null) {
       try {
         const decoded = atob(match[1]).trim();
-        if (/^(?:https?:\/\/|\/\/[a-z0-9_.-]|\/[a-z0-9_.-])/i.test(decoded)) {
+        if (/^(?:https?:\/\/|\/[a-z0-9_.-])/i.test(decoded)) {
           pushCandidate(decoded, "atob var embed");
         }
       } catch {
@@ -424,73 +424,6 @@ function findMatchingEventLinks(html, baseUrl, evento) {
   return scored.slice(0, 4).map((s) => s.href);
 }
 
-export async function extractCleanStreamsOnWorker(
-  candidates = [],
-  providerMeta,
-  canalLabel = "",
-  idiomaHint = "",
-  exacto = true,
-  options = {}
-) {
-  const { signal = null } = options;
-  const normalized = (Array.isArray(candidates) ? candidates : [])
-    .map((c) => (typeof c === "string" ? { url: c, ref: providerMeta?.origen || c } : c))
-    .filter((c) => c && c.url && isCloudflareSafeUrl(c.url) && !NOISE_URL_HINT.test(c.url))
-    .slice(0, 6);
-
-  if (normalized.length === 0 || signal?.aborted) return [];
-
-  try {
-    const resp = await fetchWithTimeout(
-      "/api/extract",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          urls: normalized.map((c) => ({
-            url: c.url,
-            ref: c.ref || providerMeta?.origen || c.url,
-            label: c.label || canalLabel || providerMeta?.nombre || "",
-            idioma: c.idioma || idiomaHint || providerMeta?.idiomaDefault || "EN",
-          })),
-        }),
-      },
-      5500,
-      signal
-    );
-    if (!resp.ok) return [];
-    const data = await resp.json();
-    const streams = Array.isArray(data?.streams) ? data.streams : [];
-    return streams.map((s) => {
-      const ref = s.referer || providerMeta?.origen || s.sourceUrl || s.rawUrl;
-      const needsFull = Boolean(s.forceFullProxy || /^http:\/\//i.test(s.rawUrl || ""));
-      const tipo = s.tipo === "html5" ? "html5" : "hls";
-      return {
-        proveedorId: providerMeta?.id || "extract",
-        proveedor: providerMeta?.nombre || "Extractor Directo",
-        canal: s.label || canalLabel || providerMeta?.nombre || "Señal HD",
-        tipo,
-        url:
-          tipo === "html5"
-            ? buildProxyUrl(s.rawUrl, ref)
-            : `${buildHlsUrl(s.rawUrl, ref)}${needsFull ? "&full=1" : ""}`,
-        rawUrl: s.rawUrl,
-        referer: ref,
-        forceFullProxy: needsFull,
-        calidad: s.calidad || "720p",
-        maxHeight: s.maxHeight || 0,
-        resolucionExacta: s.resolucionExacta || "",
-        streamClass: s.streamClass || "",
-        idioma: s.idioma || idiomaHint || providerMeta?.idiomaDefault || "EN",
-        exacto,
-        verificado: Boolean(s.verificado),
-      };
-    });
-  } catch {
-    return [];
-  }
-}
-
 export async function unwrapUrlToHls(
   targetUrl,
   referer,
@@ -500,54 +433,15 @@ export async function unwrapUrlToHls(
   exacto = true,
   options = {}
 ) {
-  const { signal = null, onRejectedHost = null } = options;
-  if (signal?.aborted || !targetUrl || !isCloudflareSafeUrl(targetUrl) || NOISE_URL_HINT.test(targetUrl)) {
-    return [];
-  }
-
-  // Paso 1: Intentar extracción profunda y verificación en el Edge (/api/extract)
-  if (options.useEdgeExtract !== false) {
-    const edgeStreams = await extractCleanStreamsOnWorker(
-      [{ url: targetUrl, ref: referer || providerMeta?.origen || targetUrl, label: canalLabel }],
-      providerMeta,
-      canalLabel,
-      providerMeta?.idiomaDefault || "EN",
-      exacto,
-      options
-    );
-    if (edgeStreams.length > 0) {
-      return edgeStreams;
-    }
-  }
-
-  // Paso 2: Fallback ligero buscando únicamente flujos puros .m3u8 o .mp4/.webm (sin devolver webs sucias)
+  const { signal = null, onRejectedHost = null, fallbackOnFail = false } = options;
   const results = [];
   const seen = new Set();
+  let proxyRejectedAtRoot = false;
 
   const walk = async (url, ref, depth = 0) => {
     if (signal?.aborted) return;
-    if (!url || seen.has(url) || depth > 2 || !isCloudflareSafeUrl(url) || NOISE_URL_HINT.test(url)) return;
+    if (!url || seen.has(url) || depth > 4 || !isCloudflareSafeUrl(url)) return;
     seen.add(url);
-
-    try {
-      const parsedU = new URL(url);
-      for (const paramKey of ["r", "u", "url", "src", "stream"]) {
-        const rawParam = parsedU.searchParams.get(paramKey);
-        if (rawParam && /^[A-Za-z0-9+/=_-]{16,}$/.test(rawParam)) {
-          try {
-            const b64 = rawParam.replace(/-/g, "+").replace(/_/g, "/");
-            const decoded = atob(b64).trim();
-            if (/^https?:\/\//i.test(decoded) && isCloudflareSafeUrl(decoded) && !NOISE_URL_HINT.test(decoded)) {
-              await walk(decoded, url, depth + 1);
-            }
-          } catch {
-            // ignorar base64 no válido
-          }
-        }
-      }
-    } catch {
-      // ignorar URL no parseable
-    }
 
     if (/\.m3u8(\?|$)/i.test(url)) {
       results.push(
@@ -574,7 +468,10 @@ export async function unwrapUrlToHls(
       );
       if (resp.status === 403) {
         const blocked = await inspectProxyForbidden(resp, url, "proxy");
-        if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+        if (blocked?.rejectedHost) {
+          if (depth === 0) proxyRejectedAtRoot = true;
+          onRejectedHost?.(blocked);
+        }
         return;
       }
       if (!resp.ok) return;
@@ -585,18 +482,78 @@ export async function unwrapUrlToHls(
         results.push(s);
       }
 
-      if (directMedia.length === 0 && depth < 2) {
+      // En túneles reales tipo splayer/albaplayer, conservar el iframe limpio como respaldo si el .m3u8 no verifica
+      if (directMedia.length > 0 && depth > 0 && /\/splayer\/|publicvm\.com/i.test(url)) {
+        results.push({
+          proveedorId: providerMeta.id,
+          proveedor: providerMeta.nombre,
+          canal: canalLabel || providerMeta.nombre,
+          tipo: "iframe",
+          url,
+          rawUrl: url,
+          referer: ref || providerMeta.origen,
+          calidad: calidadHint,
+          idioma: providerMeta.idiomaDefault || "EN",
+          exacto,
+          verificado: false,
+        });
+      }
+
+      if (directMedia.length === 0) {
         const iframes = found.filter((s) => s.tipo === "iframe").slice(0, 2);
-        if (iframes.length > 0) {
+        if (depth < 4 && iframes.length > 0) {
           await Promise.allSettled(iframes.map((ifr) => walk(ifr.rawUrl, url, depth + 1)));
+        }
+        // Keep clean deepest embed iframe as exact-match fallback
+        if (results.length === 0 && iframes.length > 0) {
+          results.push(iframes[0]);
+        } else if (results.length === 0 && depth > 0) {
+          results.push({
+            proveedorId: providerMeta.id,
+            proveedor: providerMeta.nombre,
+            canal: canalLabel || providerMeta.nombre,
+            tipo: "iframe",
+            url,
+            rawUrl: url,
+            referer: ref || providerMeta.origen,
+            calidad: calidadHint,
+            idioma: providerMeta.idiomaDefault || "EN",
+            exacto,
+            verificado: false,
+          });
         }
       }
     } catch {
-      // ignorar fallo en el paso
+      // ignore unwrap failure
     }
   };
 
   await walk(targetUrl, referer, 0);
+
+  // Nunca perder un embed ya emparejado exactamente (p. ej. si el paso intermedio da 403/timeout)
+  if (
+    fallbackOnFail &&
+    results.length === 0 &&
+    !signal?.aborted &&
+    isCloudflareSafeUrl(targetUrl) &&
+    !NOISE_URL_HINT.test(targetUrl)
+  ) {
+    results.push({
+      proveedorId: providerMeta.id,
+      proveedor: providerMeta.nombre,
+      canal: canalLabel || providerMeta.nombre,
+      tipo: "iframe",
+      url: targetUrl,
+      rawUrl: targetUrl,
+      referer: referer || providerMeta.origen,
+      calidad: calidadHint,
+      idioma: providerMeta.idiomaDefault || "EN",
+      exacto,
+      verificado: false,
+      ...(proxyRejectedAtRoot ? { proxyBlocked: true } : {}),
+    });
+  }
+
   return results;
 }
 
@@ -861,7 +818,7 @@ export async function resolverFuente(evento, providerMeta, searchUrls, options =
             providerMeta,
             providerMeta.nombre,
             true
-          ).filter((s) => s.tipo === "hls" || s.tipo === "html5");
+          );
           for (const src of direct) {
             pushUnique(src);
           }
