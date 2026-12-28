@@ -47,8 +47,11 @@ function formatMmSs(totalSeconds) {
   return `${m}:${s}`;
 }
 
-function normalizarHlsRelativa(url, fullMode = false) {
+function normalizarHlsRelativa(url, fullMode = false, directPlay = false) {
   if (!url) return "";
+  if (directPlay && /^https:\/\//i.test(url)) {
+    return url;
+  }
   let base = url;
   if (!url.startsWith("/api/hls") && !url.startsWith("/api/proxy")) {
     base = `/api/hls?url=${encodeURIComponent(url)}`;
@@ -587,6 +590,10 @@ export default function StreamModal({
       try {
         let discovered = [];
         if (evento.esCanalTv) {
+          if (evento.channelOverride?.paused || evento.channelOverride?.customUrl) {
+            setUpgrade1080Status("none");
+            return;
+          }
           const canalObj = TV_CHANNELS_24_7.find((c) => c.id === evento.id);
           if (canalObj) {
             discovered = await Promise.race([
@@ -920,7 +927,11 @@ export default function StreamModal({
       };
     }
 
-    const streamUrl = normalizarHlsRelativa(fuenteActiva.url, hlsFullMode);
+    const streamUrl = normalizarHlsRelativa(
+      fuenteActiva.url,
+      hlsFullMode,
+      Boolean(fuenteActiva.directPlay)
+    );
     activeHlsUrlRef.current = streamUrl;
 
     // Carga diferida real de hls.js: no entra en el bundle inicial
@@ -1145,8 +1156,11 @@ export default function StreamModal({
   const isDaddyLikeEmbed =
     fuenteProvKey === "daddylive" ||
     /dembed\.st|thedaddy\.|dlstreams\./i.test(fuenteRawKey || fuenteUrlKey);
-  const defaultModoEmbed =
-    isDaddyLikeEmbed || fuenteBase?.proxyBlocked ? "sandbox" : "proxy";
+  const defaultModoEmbed = fuenteBase?.directEmbed
+    ? "direct"
+    : isDaddyLikeEmbed || fuenteBase?.proxyBlocked
+    ? "sandbox"
+    : "proxy";
   const modoEmbed =
     modoEmbedOverride && modoEmbedOverride.key === fuenteUrlKey
       ? modoEmbedOverride.mode

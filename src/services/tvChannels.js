@@ -92,14 +92,14 @@ const MOROCCO_HOME_CHANNELS = [
     categoria: "Marruecos TV",
     calidad: "1080p",
     tipo: "hls",
-    forceFullProxy: true,
+    directPlay: true,
     m3u8Url:
       "https://d2qh3gh0k5vp3v.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-n6pess5lwbghr/2M_ES.m3u8",
     backupM3u8Urls: [
       {
         url: "https://r.eu.cdn-redge.media/livehls/oeu/mt/live/2m_monde/live.livx/playlist.m3u8",
         label: "2M Monde HD (Respaldo)",
-        forceFullProxy: true,
+        directPlay: true,
       },
     ],
   },
@@ -119,7 +119,7 @@ const MOROCCO_HOME_CHANNELS = [
     categoria: "Marruecos TV",
     calidad: "1080p",
     tipo: "hls",
-    forceFullProxy: true,
+    directPlay: true,
     referer: "https://shahid.mbc.net/",
     m3u8Url:
       "https://shd-gcp-live.edgenextcdn.net/live/bitmovin-mbc-5/ee6b000cee0629411b666ab26cb13e9b/index.m3u8",
@@ -131,6 +131,7 @@ const MOROCCO_HOME_CHANNELS = [
     categoria: "Marruecos TV",
     calidad: "1080p",
     tipo: "hls",
+    directPlay: true,
     m3u8Url: "https://cdn.live.easybroadcast.io/abr_corp/83_medi1tv-arabic_g90v4ec/playlist.m3u8",
   },
   {
@@ -140,6 +141,7 @@ const MOROCCO_HOME_CHANNELS = [
     categoria: "Marruecos TV",
     calidad: "1080p",
     tipo: "hls",
+    directPlay: true,
     m3u8Url: "https://cdn.live.easybroadcast.io/abr_corp/83_medi1tv-maghreb_jnbspmg/playlist.m3u8",
   },
   {
@@ -149,6 +151,7 @@ const MOROCCO_HOME_CHANNELS = [
     categoria: "Marruecos TV",
     calidad: "1080p",
     tipo: "hls",
+    directPlay: true,
     m3u8Url: "https://cdn.live.easybroadcast.io/abr_corp/83_medi1tv-afrique_tm7tu45/playlist.m3u8",
   },
   {
@@ -194,10 +197,8 @@ const MOROCCO_HOME_CHANNELS = [
     idioma: "AR",
     categoria: "Marruecos TV",
     calidad: "720p",
-    tipo: "hls",
-    forceFullProxy: true,
-    m3u8Url: "http://edge02.cdn.omxx.net/live/ar/ma/xx/laayoune/index.m3u8",
-    backupSnrtId: "73_laayoune_pgagr52",
+    tipo: "snrt-easybroadcast",
+    easyBroadcastId: "73_laayoune_pgagr52",
   },
   {
     id: "tv-aflam-ma",
@@ -216,6 +217,7 @@ const MOROCCO_HOME_CHANNELS = [
     categoria: "Marruecos TV",
     calidad: "720p",
     tipo: "hls",
+    directPlay: true,
     m3u8Url: "https://edge13.vedge.infomaniak.com/livecast/ik:chadatv/manifest.m3u8",
   },
 ];
@@ -1333,7 +1335,22 @@ async function resolveSnrtEasyBroadcast(canal, options = {}) {
   const playlistBase = `https://cdn.live.easybroadcast.io/abr_corp/${id}/playlist.m3u8`;
   const playerUrl = `https://snrt.player.easybroadcast.io/events/${id}`;
   const tokenUrl = `https://token.easybroadcast.io/all?url=${encodeURIComponent(playlistBase)}`;
-  const sources = [];
+  const sources = [
+    {
+      proveedorId: `${canal.id}-iframe`,
+      proveedor: "SNRT Player Oficial",
+      canal: canal.nombre,
+      tipo: "iframe",
+      url: playerUrl,
+      rawUrl: playerUrl,
+      referer: "https://snrtlive.ma/",
+      directEmbed: true,
+      calidad: canal.calidad || "1080p",
+      idioma: canal.idioma || "AR",
+      verificado: true,
+      exacto: true,
+    },
+  ];
 
   const tokText = await fetchProxyText(tokenUrl, playerUrl, options);
   const cleanedTok = (tokText || "").trim();
@@ -1342,7 +1359,7 @@ async function resolveSnrtEasyBroadcast(canal, options = {}) {
     sources.push({
       proveedorId: canal.id,
       proveedor: "SNRT Oficial · HTML5 HD",
-      canal: canal.nombre,
+      canal: `${canal.nombre} · HLS Proxy`,
       tipo: "hls",
       url: buildHlsUrl(signedM3u8, playerUrl),
       rawUrl: signedM3u8,
@@ -1375,54 +1392,261 @@ async function resolveSnrtEasyBroadcast(canal, options = {}) {
     });
   }
 
-  sources.push({
-    proveedorId: `${canal.id}-iframe`,
-    proveedor: "SNRT Player Oficial",
-    canal: `${canal.nombre} · Web`,
-    tipo: "iframe",
-    url: playerUrl,
-    rawUrl: playerUrl,
-    referer: "https://snrtlive.ma/",
-    calidad: canal.calidad || "1080p",
-    idioma: canal.idioma || "AR",
-    verificado: false,
-    exacto: true,
-  });
-
   return sources;
+}
+
+export function getChannelDefaultRefUrl(canal) {
+  if (!canal) return "";
+  if (canal.m3u8Url) return canal.m3u8Url;
+  if (canal.omxxUrl) return canal.omxxUrl;
+  if (canal.easyBroadcastId) {
+    return `https://snrt.player.easybroadcast.io/events/${canal.easyBroadcastId}`;
+  }
+  if (canal.slug) return `https://29.pinkshooters.com/${canal.slug}`;
+  if (Array.isArray(canal.tvf90Slugs) && canal.tvf90Slugs.length > 0) {
+    return `https://tvf90.com/5.php?stream=${canal.tvf90Slugs[0]}`;
+  }
+  if (canal.daddyId) return `https://thedaddy.pk/watch.php?id=${canal.daddyId}`;
+  return "";
+}
+
+export function applyChannelOverride(canal, override) {
+  if (!canal || !override) return canal;
+  return {
+    ...canal,
+    paused: Boolean(override.paused),
+    customUrl: typeof override.customUrl === "string" ? override.customUrl.trim() : "",
+    playMode: override.playMode || "auto",
+  };
+}
+
+export function applyChannelOverridesToList(channels = [], overridesMap = {}) {
+  return channels.map((c) => applyChannelOverride(c, overridesMap?.[c.id]));
+}
+
+export function filterActiveChannels(channels = [], overridesMap = {}) {
+  return applyChannelOverridesToList(channels, overridesMap).filter((c) => !c.paused);
+}
+
+function resolveCustomChannelSources(canal) {
+  const url = String(canal?.customUrl || "").trim();
+  if (!/^https?:\/\/.+/i.test(url)) return [];
+  const mode = canal.playMode || "auto";
+  const idioma = canal.idioma || "ES";
+  const calidad = canal.calidad || "1080p";
+  const isHttps = /^https:\/\//i.test(url);
+  const isM3u8 = /\.m3u8(\?|$|#)/i.test(url);
+  const isHtml5Video = /\.(?:mp4|webm)(\?|$|#)/i.test(url);
+
+  if (mode === "hls-direct") {
+    return [
+      {
+        proveedorId: `${canal.id}-custom-hls-direct`,
+        proveedor: "Enlace Propietario · Directo",
+        canal: canal.nombre,
+        tipo: "hls",
+        url,
+        rawUrl: url,
+        referer: url,
+        directPlay: isHttps,
+        forceFullProxy: !isHttps,
+        calidad,
+        idioma,
+        verificado: true,
+        exacto: true,
+      },
+    ];
+  }
+
+  if (mode === "hls-proxy") {
+    return [
+      {
+        proveedorId: `${canal.id}-custom-hls-proxy`,
+        proveedor: "Enlace Propietario · Proxy HLS",
+        canal: canal.nombre,
+        tipo: "hls",
+        url: `${buildHlsUrl(url, url)}&full=1`,
+        rawUrl: url,
+        referer: url,
+        directPlay: false,
+        forceFullProxy: true,
+        calidad,
+        idioma,
+        verificado: true,
+        exacto: true,
+      },
+    ];
+  }
+
+  if (mode === "iframe-direct") {
+    return [
+      {
+        proveedorId: `${canal.id}-custom-iframe-direct`,
+        proveedor: "Enlace Propietario · Web Directa",
+        canal: canal.nombre,
+        tipo: "iframe",
+        url,
+        rawUrl: url,
+        referer: url,
+        directEmbed: true,
+        calidad,
+        idioma,
+        verificado: true,
+        exacto: true,
+      },
+    ];
+  }
+
+  if (mode === "iframe-proxy") {
+    return [
+      {
+        proveedorId: `${canal.id}-custom-iframe-proxy`,
+        proveedor: "Enlace Propietario · Túnel Proxy",
+        canal: canal.nombre,
+        tipo: "iframe",
+        url,
+        rawUrl: url,
+        referer: url,
+        directEmbed: false,
+        calidad,
+        idioma,
+        verificado: true,
+        exacto: true,
+      },
+    ];
+  }
+
+  // Modo automático
+  if (isHtml5Video) {
+    return [
+      {
+        proveedorId: `${canal.id}-custom-mp4`,
+        proveedor: "Enlace Propietario · Vídeo Directo",
+        canal: canal.nombre,
+        tipo: "html5",
+        url: isHttps ? url : buildProxyUrl(url, url),
+        rawUrl: url,
+        referer: url,
+        calidad,
+        idioma,
+        verificado: true,
+        exacto: true,
+      },
+    ];
+  }
+
+  if (isM3u8) {
+    const list = [];
+    if (isHttps) {
+      list.push({
+        proveedorId: `${canal.id}-custom-hls`,
+        proveedor: "Enlace Propietario · HLS Directo",
+        canal: canal.nombre,
+        tipo: "hls",
+        url,
+        rawUrl: url,
+        referer: url,
+        directPlay: true,
+        forceFullProxy: false,
+        calidad,
+        idioma,
+        verificado: true,
+        exacto: true,
+      });
+    }
+    list.push({
+      proveedorId: `${canal.id}-custom-hls-bk`,
+      proveedor: "Enlace Propietario · HLS Proxy",
+      canal: `${canal.nombre} · Respaldo Proxy`,
+      tipo: "hls",
+      url: `${buildHlsUrl(url, url)}&full=1`,
+      rawUrl: url,
+      referer: url,
+      directPlay: false,
+      forceFullProxy: true,
+      calidad,
+      idioma,
+      verificado: true,
+      exacto: true,
+    });
+    return list;
+  }
+
+  return [
+    {
+      proveedorId: `${canal.id}-custom-web`,
+      proveedor: "Enlace Propietario · Web",
+      canal: canal.nombre,
+      tipo: "iframe",
+      url,
+      rawUrl: url,
+      referer: url,
+      directEmbed: true,
+      calidad,
+      idioma,
+      verificado: true,
+      exacto: true,
+    },
+  ];
 }
 
 export async function resolverCanalTv24(canal, options = {}) {
   if (!canal) return [];
-  if (canal.tipo === "snrt-easybroadcast") {
-    return resolveSnrtEasyBroadcast(canal, options);
+  const override = options.overrides?.[canal.id];
+  const effectiveCanal = override ? applyChannelOverride(canal, override) : canal;
+
+  if (effectiveCanal.paused) {
+    return [];
   }
-  if (canal.tipo === "hls" && canal.m3u8Url) {
+
+  if (effectiveCanal.customUrl) {
+    const customSources = resolveCustomChannelSources(effectiveCanal);
+    if (customSources.length > 0) {
+      return customSources;
+    }
+  }
+
+  if (effectiveCanal.tipo === "snrt-easybroadcast") {
+    return resolveSnrtEasyBroadcast(effectiveCanal, options);
+  }
+  if (effectiveCanal.tipo === "hls" && effectiveCanal.m3u8Url) {
     const entries = [
-      { url: canal.m3u8Url, label: canal.nombre, forceFullProxy: canal.forceFullProxy },
-      ...(canal.backupM3u8Urls || []),
+      {
+        url: effectiveCanal.m3u8Url,
+        label: effectiveCanal.nombre,
+        forceFullProxy: effectiveCanal.forceFullProxy,
+        directPlay: effectiveCanal.directPlay,
+      },
+      ...(effectiveCanal.backupM3u8Urls || []),
     ];
     const primarySources = entries.map((entry, idx) => {
-      const needsFull = Boolean(entry.forceFullProxy || /^http:\/\//i.test(entry.url));
-      const ref = entry.referer ?? canal.referer ?? entry.url;
+      const canDirectPlay = Boolean(
+        (entry.directPlay ?? effectiveCanal.directPlay) && /^https:\/\//i.test(entry.url)
+      );
+      const needsFull =
+        !canDirectPlay && Boolean(entry.forceFullProxy || /^http:\/\//i.test(entry.url));
+      const ref = entry.referer ?? effectiveCanal.referer ?? entry.url;
       return {
-        proveedorId: idx === 0 ? canal.id : `${canal.id}-bk-${idx}`,
+        proveedorId: idx === 0 ? effectiveCanal.id : `${effectiveCanal.id}-bk-${idx}`,
         proveedor: idx === 0 ? "Canales TV 24/7" : "Canales TV · Respaldo",
-        canal: entry.label || canal.nombre,
+        canal: entry.label || effectiveCanal.nombre,
         tipo: "hls",
-        url: `${buildHlsUrl(entry.url, ref)}${needsFull ? "&full=1" : ""}`,
+        url: canDirectPlay
+          ? entry.url
+          : `${buildHlsUrl(entry.url, ref)}${needsFull ? "&full=1" : ""}`,
         rawUrl: entry.url,
         referer: ref,
+        directPlay: canDirectPlay,
         forceFullProxy: needsFull,
-        calidad: canal.calidad || "1080p",
-        idioma: canal.idioma || "ES",
+        calidad: effectiveCanal.calidad || "1080p",
+        idioma: effectiveCanal.idioma || "ES",
         verificado: true,
         exacto: true,
       };
     });
-    if (canal.backupSnrtId) {
+    if (effectiveCanal.backupSnrtId) {
       const snrtBackups = await resolveSnrtEasyBroadcast(
-        { ...canal, easyBroadcastId: canal.backupSnrtId, backupM3u8Url: "" },
+        { ...effectiveCanal, easyBroadcastId: effectiveCanal.backupSnrtId, backupM3u8Url: "" },
         options
       );
       return [...primarySources, ...snrtBackups];
@@ -1430,12 +1654,12 @@ export async function resolverCanalTv24(canal, options = {}) {
     return primarySources;
   }
 
-  if (canal.tipo === "bein-tunnel") {
-    return resolveBeinTunnel(canal, options);
+  if (effectiveCanal.tipo === "bein-tunnel") {
+    return resolveBeinTunnel(effectiveCanal, options);
   }
 
-  if (canal.tipo === "es-multi") {
-    return resolveSpanishMulti(canal, options);
+  if (effectiveCanal.tipo === "es-multi") {
+    return resolveSpanishMulti(effectiveCanal, options);
   }
 
   return [];

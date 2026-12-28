@@ -584,3 +584,84 @@ export async function deleteVipCode(code) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export const CHANNEL_PLAY_MODES = [
+  "auto",
+  "hls-direct",
+  "hls-proxy",
+  "iframe-direct",
+  "iframe-proxy",
+];
+
+export function subscribeChannelOverrides(onData, onError) {
+  const path = "channelOverrides";
+  const q = query(collection(db, path), limit(150));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const map = {};
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d && typeof d.channelId === "string") {
+          map[d.channelId] = d;
+        }
+      });
+      onData(map);
+    },
+    (error) => {
+      onError?.(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function saveChannelOverride(
+  channelId,
+  { paused = false, customUrl = "", playMode = "auto" } = {}
+) {
+  if (!channelId || !USER_ID_REGEX.test(channelId)) {
+    throw new Error("ID de canal no válido.");
+  }
+  const cleanUrl = String(customUrl || "").trim().slice(0, 1024);
+  if (cleanUrl && !/^https?:\/\/.+/i.test(cleanUrl)) {
+    throw new Error("El enlace debe empezar por https:// o http://");
+  }
+  const safeMode = CHANNEL_PLAY_MODES.includes(playMode) ? playMode : "auto";
+  const isPaused = Boolean(paused);
+  const path = `channelOverrides/${channelId}`;
+
+  if (!isPaused && !cleanUrl) {
+    try {
+      await deleteDoc(doc(db, "channelOverrides", channelId));
+      return null;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  const payload = {
+    channelId,
+    paused: isPaused,
+    customUrl: cleanUrl,
+    playMode: safeMode,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, "channelOverrides", channelId), payload);
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function resetChannelOverride(channelId) {
+  if (!channelId || !USER_ID_REGEX.test(channelId)) return;
+  const path = `channelOverrides/${channelId}`;
+  try {
+    await deleteDoc(doc(db, "channelOverrides", channelId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

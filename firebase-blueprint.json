@@ -108,6 +108,42 @@
         }
       },
       "required": ["code", "label", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ChannelOverride": {
+      "title": "ChannelOverride",
+      "description": "Configuración personalizada por el propietario para pausar o sustituir el enlace de un canal TV 24/7.",
+      "type": "object",
+      "properties": {
+        "channelId": {
+          "type": "string",
+          "description": "Identificador único del canal TV 24/7.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paused": {
+          "type": "boolean",
+          "description": "Indica si el canal está pausado/oculto por el propietario."
+        },
+        "customUrl": {
+          "type": "string",
+          "description": "Enlace personalizado http(s) que sustituye la fuente por defecto (vacío si usa el enlace original).",
+          "minLength": 0,
+          "maxLength": 1024,
+          "pattern": "^(|https?://.+)$"
+        },
+        "playMode": {
+          "type": "string",
+          "enum": ["auto", "hls-direct", "hls-proxy", "iframe-direct", "iframe-proxy"],
+          "description": "Modo de reproducción aplicado al enlace personalizado."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última modificación del canal (timestamp del servidor)."
+        }
+      },
+      "required": ["channelId", "paused", "customUrl", "playMode", "updatedAt"]
     }
   },
   "firestore": {
@@ -122,6 +158,12 @@
         "$ref": "#/entities/VipCode"
       },
       "description": "Códigos exclusivos para el propietario y familiares gestionados desde el panel admin."
+    },
+    "/channelOverrides/{channelId}": {
+      "schema": {
+        "$ref": "#/entities/ChannelOverride"
+      },
+      "description": "Anulaciones y pausas de canales TV 24/7 gestionadas por el propietario."
     }
   }
 }

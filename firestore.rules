@@ -65,6 +65,16 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidChannelOverride(data) {
+      return data.keys().hasAll(['channelId', 'paused', 'customUrl', 'playMode', 'updatedAt'])
+        && data.keys().hasOnly(['channelId', 'paused', 'customUrl', 'playMode', 'updatedAt'])
+        && data.channelId is string && data.channelId.size() >= 1 && data.channelId.size() <= 128 && data.channelId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.paused is bool
+        && data.customUrl is string && data.customUrl.size() >= 0 && data.customUrl.size() <= 1024 && (data.customUrl == '' || data.customUrl.matches('^https?://.+'))
+        && data.playMode in ['auto', 'hls-direct', 'hls-proxy', 'iframe-direct', 'iframe-proxy']
+        && data.updatedAt is timestamp;
+    }
+
     // 3. Colección privada de perfiles de usuario
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -133,7 +143,28 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidVipCodeId(codeId);
     }
 
-    // 5. Admins adicionales (si existen)
+    // 5. Configuración personalizada de canales TV 24/7 (solo modifica el propietario)
+    match /channelOverrides/{channelId} {
+      allow get: if isValidId(channelId);
+      allow list: if resource.data.channelId is string && resource.data.paused is bool;
+
+      allow create: if isAdmin()
+        && isValidId(channelId)
+        && isValidChannelOverride(incoming())
+        && incoming().channelId == channelId
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(channelId)
+        && isValidChannelOverride(incoming())
+        && incoming().channelId == existing().channelId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['paused', 'customUrl', 'playMode', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(channelId);
+    }
+
+    // 6. Admins adicionales (si existen)
     match /admins/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list, create, update, delete: if false;

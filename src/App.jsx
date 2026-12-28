@@ -22,6 +22,7 @@ import { cargarEventosDeportivos } from "./services/sportsData.js";
 import {
   TV_CHANNELS_24_7,
   TV_CHANNELS_ZAPPING_ORDER,
+  filterActiveChannels,
   resolverCanalTv24,
 } from "./services/tvChannels.js";
 import {
@@ -32,6 +33,7 @@ import {
   readLocalFreeQuota,
   readStoredVipCode,
   subscribeAuth,
+  subscribeChannelOverrides,
   subscribeUserProfile,
   syncFreeTimerToProfile,
   verifyVipCodeDirect,
@@ -144,7 +146,7 @@ function isCanalesPath(pathname = "") {
   return String(pathname || "").replace(/\/+$/, "").toLowerCase() === CANALES_PATH;
 }
 
-function buildChannelPseudoEvent(canal) {
+function buildChannelPseudoEvent(canal, override = null) {
   return {
     id: canal.id,
     deporte: "Futbol",
@@ -153,6 +155,7 @@ function buildChannelPseudoEvent(canal) {
     visitante: "",
     estado: "EN DIRECTO",
     esCanalTv: true,
+    ...(override ? { channelOverride: override } : {}),
   };
 }
 
@@ -418,6 +421,7 @@ export default function App() {
   const [accountModalTab, setAccountModalTab] = useState("cuenta");
   const [freeQuota, setFreeQuota] = useState(() => readLocalFreeQuota());
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [channelOverrides, setChannelOverrides] = useState({});
 
   const carruselRef = useRef(null);
   const activeFetchCtrlRef = useRef(null);
@@ -490,6 +494,17 @@ export default function App() {
         // Error estructurado registrado en handleFirestoreError
       }
     });
+  }, []);
+
+  useEffect(() => {
+    return subscribeChannelOverrides(
+      (overridesMap) => {
+        setChannelOverrides(overridesMap || {});
+      },
+      () => {
+        // Fallback silencioso si las reglas aún no están publicadas en Firestore
+      }
+    );
   }, []);
 
   useEffect(() => {
@@ -868,7 +883,8 @@ export default function App() {
         setModoCanalesZapping(zapping);
       }
 
-      const pseudoEvento = buildChannelPseudoEvent(canal);
+      const override = channelOverrides?.[canal.id] || null;
+      const pseudoEvento = buildChannelPseudoEvent(canal, override);
       setEventoModal(pseudoEvento);
       setFuentesModal([]);
       setRejectedHosts([]);
@@ -887,6 +903,7 @@ export default function App() {
         const fuentes = await resolverCanalTv24(canal, {
           signal: controller.signal,
           onRejectedHost: registrarHostRechazado,
+          overrides: channelOverrides,
         });
         if (controller.signal.aborted) return;
         setFuentesModal(fuentes);
@@ -896,7 +913,17 @@ export default function App() {
         }
       }
     },
-    [cerrarReproductor, modoCanalesZapping, registrarHostRechazado]
+    [cerrarReproductor, channelOverrides, modoCanalesZapping, registrarHostRechazado]
+  );
+
+  const canalesTvActivos = useMemo(
+    () => filterActiveChannels(TV_CHANNELS_24_7, channelOverrides),
+    [channelOverrides]
+  );
+
+  const canalesZappingActivos = useMemo(
+    () => filterActiveChannels(TV_CHANNELS_ZAPPING_ORDER, channelOverrides),
+    [channelOverrides]
   );
 
   useEffect(() => {
@@ -913,18 +940,18 @@ export default function App() {
     if (
       typeof window !== "undefined" &&
       isCanalesPath(window.location.pathname) &&
-      TV_CHANNELS_ZAPPING_ORDER.length > 0
+      canalesZappingActivos.length > 0
     ) {
-      abrirCanalTv24(TV_CHANNELS_ZAPPING_ORDER[0], { zapping: true });
+      abrirCanalTv24(canalesZappingActivos[0], { zapping: true });
     }
-  }, [abrirCanalTv24]);
+  }, [abrirCanalTv24, canalesZappingActivos]);
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
     const onRoutePopState = () => {
       if (isCanalesPath(window.location.pathname)) {
-        if (TV_CHANNELS_ZAPPING_ORDER.length > 0 && !(modoCanalesZapping && eventoModal?.esCanalTv)) {
-          abrirCanalTv24(TV_CHANNELS_ZAPPING_ORDER[0], { zapping: true, fromPopstate: true });
+        if (canalesZappingActivos.length > 0 && !(modoCanalesZapping && eventoModal?.esCanalTv)) {
+          abrirCanalTv24(canalesZappingActivos[0], { zapping: true, fromPopstate: true });
         }
       } else if (modoCanalesZapping && eventoModal?.esCanalTv) {
         cerrarReproductor({ fromPopstate: true });
@@ -932,16 +959,16 @@ export default function App() {
     };
     window.addEventListener("popstate", onRoutePopState);
     return () => window.removeEventListener("popstate", onRoutePopState);
-  }, [abrirCanalTv24, cerrarReproductor, eventoModal?.esCanalTv, modoCanalesZapping]);
+  }, [abrirCanalTv24, canalesZappingActivos, cerrarReproductor, eventoModal?.esCanalTv, modoCanalesZapping]);
 
   const canalesTvFiltrados = useMemo(() => {
-    if (canalIdiomaFiltro === "ALL") return TV_CHANNELS_24_7;
-    return TV_CHANNELS_24_7.filter((c) => c.idioma === canalIdiomaFiltro);
-  }, [canalIdiomaFiltro]);
+    if (canalIdiomaFiltro === "ALL") return canalesTvActivos;
+    return canalesTvActivos.filter((c) => c.idioma === canalIdiomaFiltro);
+  }, [canalIdiomaFiltro, canalesTvActivos]);
 
   const canalListaActiva = useMemo(
-    () => (modoCanalesZapping ? TV_CHANNELS_ZAPPING_ORDER : canalesTvFiltrados),
-    [canalesTvFiltrados, modoCanalesZapping]
+    () => (modoCanalesZapping ? canalesZappingActivos : canalesTvFiltrados),
+    [canalesTvFiltrados, canalesZappingActivos, modoCanalesZapping]
   );
 
   const canalActivoIndex = useMemo(() => {
@@ -961,9 +988,9 @@ export default function App() {
   );
 
   const handleAbrirModoCanales = useCallback(() => {
-    if (TV_CHANNELS_ZAPPING_ORDER.length === 0) return;
-    abrirCanalTv24(TV_CHANNELS_ZAPPING_ORDER[0], { zapping: true });
-  }, [abrirCanalTv24]);
+    if (canalesZappingActivos.length === 0) return;
+    abrirCanalTv24(canalesZappingActivos[0], { zapping: true });
+  }, [abrirCanalTv24, canalesZappingActivos]);
 
   const proveedoresManuales = useMemo(() => {
     return porDeporte(categoriaActiva).slice(0, 3);
@@ -1599,7 +1626,7 @@ export default function App() {
                 className="flex flex-wrap items-center gap-1 rounded-lg border border-white/8 bg-[#10151E] p-1"
               >
                 {[
-                  { id: "ALL", label: `Todos (${TV_CHANNELS_24_7.length})` },
+                  { id: "ALL", label: `Todos (${canalesTvActivos.length})` },
                   { id: "ES", label: "Español" },
                   { id: "AR", label: "Árabe" },
                   { id: "EN", label: "Inglés" },
@@ -1724,6 +1751,7 @@ export default function App() {
             tierLabel={tierLabel}
             freeRemainingSec={freeQuota.remainingSec}
             freeCooldownLeftSec={freeCooldownLeftSec}
+            channelOverrides={channelOverrides}
             onVipSessionChange={setVipSession}
             onClose={() => setAccountModalOpen(false)}
           />
