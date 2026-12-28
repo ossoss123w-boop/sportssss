@@ -631,8 +631,12 @@ export async function probeHlsSource(source, options = {}) {
 
     if (lines.length === 0) return { ...source, verificado: false, streamClass };
 
+    const isApiHls = (u) => u.startsWith("/api/hls") || /^https?:\/\/[^/]+\/api\/hls\b/i.test(u);
+    const isApiProxy = (u) =>
+      u.startsWith("/api/proxy") || /^https?:\/\/[^/]+\/api\/proxy\b/i.test(u);
+
     const firstUri = bestVariant?.uri || lines[0];
-    if (firstUri.startsWith("/api/hls")) {
+    if (isApiHls(firstUri)) {
       const varResp = await fetchWithTimeout(firstUri, {}, 3500, signal);
       if (varResp.status === 403) {
         const blocked = await inspectProxyForbidden(varResp, firstUri, "hls");
@@ -671,7 +675,7 @@ export async function probeHlsSource(source, options = {}) {
         .split(/\r?\n/)
         .map((l) => l.trim())
         .find((l) => l && !l.startsWith("#"));
-      if (segLine && segLine.startsWith("/api/proxy")) {
+      if (segLine && isApiProxy(segLine)) {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 3500);
         try {
@@ -705,7 +709,7 @@ export async function probeHlsSource(source, options = {}) {
       };
     }
 
-    if (firstUri.startsWith("/api/proxy")) {
+    if (isApiProxy(firstUri)) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 3500);
       try {

@@ -443,7 +443,7 @@ function buildCorsHeaders(origin, workerOrigin) {
     "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Accept, Range",
     "Access-Control-Expose-Headers":
-      "Content-Length, Content-Type, X-Cache, X-BM-HLS-Mode, X-BM-Stream-Class, X-BM-Sanitizer",
+      "Content-Length, Content-Type, X-Cache, X-BM-HLS-Mode, X-BM-Stream-Class, X-BM-Sanitizer, X-Final-Url",
     Vary: "Origin",
   };
   if (origin && isAllowedOrigin(origin, workerOrigin)) {
@@ -1695,6 +1695,7 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
   outHeaders.set("Content-Security-Policy", "frame-ancestors *");
   outHeaders.set("X-BM-Sanitizer", "htmlrewriter-v1");
   outHeaders.set("X-BM-HLS-Mode", proxySegments ? "full" : "economic");
+  if (effectiveUrl) outHeaders.set("X-Final-Url", effectiveUrl);
 
   for (const [k, v] of Object.entries(options.corsHeaders || {})) {
     outHeaders.set(k, v);
@@ -2289,6 +2290,7 @@ export default {
           "X-Cache": "MISS",
           "X-BM-HLS-Mode": proxySegments ? "full" : "economic",
           "X-BM-Stream-Class": streamClass,
+          "X-Final-Url": effectiveUrl,
         };
 
         if (request.method === "GET") {
@@ -2377,6 +2379,7 @@ export default {
               "X-Content-Type-Options": "nosniff",
               "X-BM-HLS-Mode": proxySegments ? "full" : "economic",
               "X-BM-Stream-Class": streamClass,
+              "X-Final-Url": effectiveUrl,
             },
           });
         }
@@ -2387,6 +2390,7 @@ export default {
             "Content-Type": contentType,
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
+            "X-Final-Url": effectiveUrl,
           },
         });
       }
@@ -2431,6 +2435,7 @@ export default {
       outHeaders.set("Cache-Control", "no-store");
       outHeaders.set("Referrer-Policy", "strict-origin-when-cross-origin");
       outHeaders.set("X-Content-Type-Options", "nosniff");
+      outHeaders.set("X-Final-Url", effectiveUrl);
       const passContentLength = upstream.headers.get("content-length");
       if (passContentLength) outHeaders.set("Content-Length", passContentLength);
       const passContentRange = upstream.headers.get("content-range");

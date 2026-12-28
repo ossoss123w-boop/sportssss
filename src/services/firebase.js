@@ -26,19 +26,12 @@ import {
   setDoc,
   updateDoc,
 } from "firebase/firestore";
-const firebaseConfig = {
-  apiKey: "AIzaSyDonTljvZGgQ_l2SfKFMCwiAJfsRkaiIf4",
-  authDomain: "digi-d4be4.firebaseapp.com",
-  projectId: "digi-d4be4",
-  storageBucket: "digi-d4be4.firebasestorage.app",
-  messagingSenderId: "512427398691",
-  appId: "1:512427398691:web:f410135bb47dc1e0970396",
-  measurementId: "G-QB31ZHEEHL",
-};
+import firebaseConfig from "../../firebase-applet-config.json";
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
 export const OWNER_ADMIN_EMAILS = [
   "ossoss123w@gmail.com",

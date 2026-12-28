@@ -19,11 +19,11 @@ const BEIN_ARABIC_CHANNELS = [
   { num: 3, daddyId: "93", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
   { num: 4, daddyId: "94", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
   { num: 5, daddyId: "95", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 6, daddyId: "96", altSplayer: ["suuiiiii.publicvm.com", "xiteme3311.publicvm.com", "san.publicvm.com"], livePathNum: 5 },
+  { num: 6, daddyId: "96", altSplayer: ["suuiiiii.publicvm.com", "xiteme3311.publicvm.com", "san.publicvm.com"] },
   { num: 7, daddyId: "97", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
   { num: 8, daddyId: "98", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 9, daddyId: "99", altSplayer: ["suuiiiii.publicvm.com", "papsess.publicvm.com", "san.publicvm.com"], livePathNum: 1 },
-].map(({ num, daddyId, altSplayer, livePathNum }) => ({
+  { num: 9, daddyId: "99", altSplayer: ["suuiiiii.publicvm.com", "papsess.publicvm.com", "san.publicvm.com"] },
+].map(({ num, daddyId, altSplayer }) => ({
   id: `tv-bein-hd${num}-ar`,
   nombre: `beIN Sports HD ${num} (Árabe)`,
   idioma: "AR",
@@ -33,11 +33,7 @@ const BEIN_ARABIC_CHANNELS = [
   num,
   slug: `bein-sports-hd-${num}`,
   daddyId,
-  omxxUrl: `http://edge02.cdn.omxx.net/live/ar/qa/bein/bein_sport_${num}_fhd/index.m3u8`,
-  omxxBackupUrl: `http://edge02.cdn.omxx.net/live/ar/qa/bein/bein_sport_${num}_hd/index.m3u8`,
-  splayerFallbacks: altSplayer.map(
-    (h) => `https://${h}/splayer/Live${livePathNum || num}.php`
-  ),
+  splayerFallbacks: altSplayer.map((h) => `https://${h}/splayer/Live${num}.php`),
 }));
 
 const BEIN_XTRA_ARABIC_CHANNELS = [
@@ -50,10 +46,8 @@ const BEIN_XTRA_ARABIC_CHANNELS = [
     tipo: "bein-tunnel",
     slug: "bein-sports-xtra-1",
     daddyId: "100",
-    omxxUrl: "http://edge02.cdn.omxx.net/live/ar/qa/bein/bein_sport_xtra_1_hd/index.m3u8",
     splayerFallbacks: [
       "https://suuiiiii.publicvm.com/splayer/Live10.php",
-      "https://papsess.publicvm.com/splayer/Live1.php",
       "https://san.publicvm.com/splayer/Live10.php",
     ],
   },
@@ -66,11 +60,9 @@ const BEIN_XTRA_ARABIC_CHANNELS = [
     tipo: "bein-tunnel",
     slug: "bein-sports-xtra-2",
     daddyId: "",
-    omxxUrl: "http://edge02.cdn.omxx.net/live/ar/qa/bein/bein_sport_xtra_2_hd/index.m3u8",
     splayerFallbacks: [
-      "https://suuiiiii.publicvm.com/splayer/Live2.php",
-      "https://papsess.publicvm.com/splayer/Live2.php",
-      "https://san.publicvm.com/splayer/Live1.php",
+      "https://suuiiiii.publicvm.com/splayer/Live11.php",
+      "https://papsess.publicvm.com/splayer/Live11.php",
     ],
   },
 ];
@@ -492,6 +484,12 @@ export const TV_CHANNELS_24_7 = [
     calidad: "1080p",
     tipo: "hls",
     m3u8Url: "https://dc1644a9jazgj.cloudfront.net/beIN_Sports_Xtra_Espanol.m3u8",
+    backupM3u8Urls: [
+      {
+        url: "https://bein-esp-xumo.amagi.tv/playlist.m3u8",
+        label: "beIN SPORTS XTRA Español (Xumo FHD)",
+      },
+    ],
   },
   {
     id: "tv-fox-deportes-es",
@@ -746,7 +744,7 @@ export const TV_CHANNELS_24_7 = [
     tipo: "bein-tunnel",
     slug: "bein-sports-english-1",
     daddyId: "61",
-    omxxUrl: "http://edge02.cdn.omxx.net/live/ar/qa/bein/bein_sport_1_en_hd/index.m3u8",
+    extraDaddyIds: ["425"],
   },
   {
     id: "tv-bein-2-en",
@@ -891,7 +889,7 @@ export const TV_CHANNELS_24_7 = [
   },
 ];
 
-async function fetchProxyText(targetUrl, referer, { signal = null, onRejectedHost = null } = {}) {
+async function fetchProxyPage(targetUrl, referer, { signal = null, onRejectedHost = null } = {}) {
   try {
     const resp = await fetchWithTimeout(buildProxyUrl(targetUrl, referer), {}, 4200, signal);
     if (resp.status === 403) {
@@ -900,17 +898,34 @@ async function fetchProxyText(targetUrl, referer, { signal = null, onRejectedHos
       return null;
     }
     if (!resp.ok) return null;
-    return await resp.text();
+    const text = await resp.text();
+    const finalUrl = resp.headers?.get?.("X-Final-Url") || targetUrl;
+    return { text, finalUrl };
   } catch {
     return null;
   }
 }
 
-async function resolveSplayerPage(splayerUrl, referer, canal, options = {}) {
-  const html = await fetchProxyText(splayerUrl, referer, options);
-  if (!html) return { hls: [], iframe: null };
+async function fetchProxyText(targetUrl, referer, options = {}) {
+  const page = await fetchProxyPage(targetUrl, referer, options);
+  return page?.text ?? null;
+}
 
-  const found = extractEmbedSourcesFromHtml(html, splayerUrl, BEIN_META, canal.nombre, true);
+const DEAD_OR_NON_LIVE_EMBED_RE =
+  /(?:youtube\.com|youtu\.be|1\.shootinggames1\.com\/albaplayer\/.*\?serv=0)/i;
+
+async function resolveSplayerPage(splayerUrl, referer, canal, options = {}) {
+  const page = await fetchProxyPage(splayerUrl, referer, options);
+  if (!page?.text) return { hls: [], iframe: null };
+
+  const effectiveSplayerUrl = page.finalUrl || splayerUrl;
+  const found = extractEmbedSourcesFromHtml(
+    page.text,
+    effectiveSplayerUrl,
+    BEIN_META,
+    canal.nombre,
+    true
+  );
   const hlsCandidates = found.filter((s) => s.tipo === "hls").slice(0, 2);
   const verifiedHls = [];
 
@@ -921,28 +936,37 @@ async function resolveSplayerPage(splayerUrl, referer, canal, options = {}) {
       verifiedHls.push({
         ...probed,
         proveedorId: canal.id,
-        proveedor: "beIN Arabia · Túnel Directo",
+        proveedor: "beIN · HTML5 Directo",
         canal: canal.nombre,
-        idioma: "AR",
+        idioma: canal.idioma || "AR",
       });
     }
   }
 
+  // Si la página splayer contenía un .m3u8 directo pero devolvió 404/caído,
+  // no devolvemos ese splayer como iframe roto delante de otros respaldos vivos.
+  const shouldReturnIframe =
+    verifiedHls.length === 0 &&
+    hlsCandidates.length === 0 &&
+    !DEAD_OR_NON_LIVE_EMBED_RE.test(effectiveSplayerUrl);
+
   return {
     hls: verifiedHls,
-    iframe: {
-      proveedorId: canal.id,
-      proveedor: "beIN Arabia · Túnel Proxy",
-      canal: canal.nombre,
-      tipo: "iframe",
-      url: splayerUrl,
-      rawUrl: splayerUrl,
-      referer,
-      calidad: canal.calidad || "1080p",
-      idioma: "AR",
-      verificado: false,
-      exacto: true,
-    },
+    iframe: shouldReturnIframe
+      ? {
+          proveedorId: canal.id,
+          proveedor: "beIN Arabia · Túnel Proxy",
+          canal: canal.nombre,
+          tipo: "iframe",
+          url: effectiveSplayerUrl,
+          rawUrl: effectiveSplayerUrl,
+          referer,
+          calidad: canal.calidad || "1080p",
+          idioma: canal.idioma || "AR",
+          verificado: false,
+          exacto: true,
+        }
+      : null,
   };
 }
 
@@ -950,6 +974,7 @@ async function resolveDaddyBackupSources(daddyId, label, idioma, options = {}) {
   if (!daddyId || options.signal?.aborted) return [];
   const results = [];
   const seen = new Set();
+  const suffixOffset = Number(options.suffixOffset || 0);
   const addSrc = (url, referer, suffix) => {
     if (!url || seen.has(url)) return;
     seen.add(url);
@@ -973,8 +998,8 @@ async function resolveDaddyBackupSources(daddyId, label, idioma, options = {}) {
   const dlstreamsUrl = `https://dlstreams.pk/stream/stream-${daddyId}.php`;
   const watchUrl = `https://thedaddy.pk/watch.php?id=${daddyId}`;
 
-  addSrc(dembedUrl, dlstreamsUrl, "Respaldo 1");
-  addSrc(dlstreamsUrl, watchUrl, "Respaldo 2");
+  addSrc(dembedUrl, dlstreamsUrl, `Respaldo ${1 + suffixOffset}`);
+  addSrc(dlstreamsUrl, watchUrl, `Respaldo ${2 + suffixOffset}`);
 
   // Comprobar watch.php por si apunta a un servidor distinto actualizado
   const watchHtml = await fetchProxyText(watchUrl, "https://thedaddy.pk/", options);
@@ -983,7 +1008,7 @@ async function resolveDaddyBackupSources(daddyId, label, idioma, options = {}) {
     if (m && m[1]) {
       try {
         const resolved = new URL(m[1], watchUrl).toString();
-        addSrc(resolved, watchUrl, "Respaldo 3");
+        addSrc(resolved, watchUrl, `Respaldo ${3 + suffixOffset}`);
       } catch {
         // mantener respaldos base
       }
@@ -1065,7 +1090,7 @@ async function resolveBeinTunnel(canal, options = {}) {
     targetList.push(item);
   };
 
-  // Paso 0: Sondeo en paralelo de flujos HTML5 directos 24/7 (omxx FHD + HD independiente)
+  // Paso 0: Sondeo en paralelo de flujos HTML5 directos si el canal define omxxUrl
   const probeOmxx = (rawUrl, labelTag) =>
     rawUrl && !signal?.aborted
       ? probeHlsSource(
@@ -1089,84 +1114,112 @@ async function resolveBeinTunnel(canal, options = {}) {
   const omxxFhdPromise = probeOmxx(canal.omxxUrl, "HTML5 FHD");
   const omxxHdPromise = probeOmxx(canal.omxxBackupUrl, "HTML5 HD Respaldo");
 
-  // Paso 1: Salto dinámico en directo (pinkshooters -> albaplayer ?serv=0..3 -> yallapro / splayer / siiir)
-  const pinkUrl = `https://29.pinkshooters.com/${canal.slug}`;
-  const pinkHtml = await fetchProxyText(pinkUrl, "https://yalla-shoot.trade/", options);
+  // Paso 1: Salto dinámico en directo (pinkshooters -> albaplayer base -> splayer / embed válido)
+  const splayerTargets = [];
+  const addSplayerTarget = (url, ref) => {
+    if (!url || DEAD_OR_NON_LIVE_EMBED_RE.test(url)) return;
+    if (!splayerTargets.some((t) => t.url === url)) {
+      splayerTargets.push({ url, ref });
+    }
+  };
 
-  const playerCandidates = [];
-  if (pinkHtml) {
-    const iframes = [...pinkHtml.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)]
-      .map((m) => m[1])
-      .filter((u) => /shootinggames|albaplayer|publicvm|blogssimo|yallapro/i.test(u));
-    for (const u of iframes) {
-      if (!playerCandidates.some((p) => p.url === u)) {
-        playerCandidates.push({ url: u, ref: pinkUrl });
+  if (canal.slug) {
+    const pinkUrl = `https://29.pinkshooters.com/${canal.slug}`;
+    const pinkHtml = await fetchProxyText(pinkUrl, "https://yalla-shoot.trade/", options);
+    const playerCandidates = [];
+
+    if (pinkHtml) {
+      const iframes = [...pinkHtml.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)]
+        .map((m) => m[1])
+        .filter((u) => /shootinggames|albaplayer|publicvm|blogssimo/i.test(u));
+      for (const u of iframes) {
+        if (!playerCandidates.some((p) => p.url === u)) {
+          playerCandidates.push({ url: u, ref: pinkUrl });
+        }
       }
     }
-  }
 
-  if (playerCandidates.length === 0 && canal.slug) {
-    playerCandidates.push({
-      url: `https://36.shootinggames1.com/albaplayer/${canal.slug}/`,
-      ref: pinkUrl,
-    });
-  }
-
-  const splayerTargets = [];
-  if (canal.num && canal.num >= 1 && canal.num <= 9 && idioma === "AR") {
-    splayerTargets.push({
-      url: `https://yallapro.xyz/live${canal.num}`,
-      ref: "https://36.shootinggames1.com/",
-    });
-  }
-
-  for (const cand of playerCandidates.slice(0, 2)) {
-    if (signal?.aborted) break;
-    if (/\/splayer\/|yallapro\.xyz/i.test(cand.url)) {
-      splayerTargets.push(cand);
-      continue;
+    if (playerCandidates.length === 0) {
+      playerCandidates.push({
+        url: `https://36.shootinggames1.com/albaplayer/${canal.slug}/`,
+        ref: pinkUrl,
+      });
     }
-    const albaPages = [cand.url];
-    if (/albaplayer/i.test(cand.url) && !/\?serv=/.test(cand.url)) {
-      const baseAlba = cand.url.split("?")[0];
-      albaPages.push(`${baseAlba}?serv=1`, `${baseAlba}?serv=2`, `${baseAlba}?serv=3`);
-    }
-    const albaFetched = await Promise.allSettled(
-      albaPages.map((pUrl) => fetchProxyText(pUrl, cand.ref, options))
-    );
-    for (let i = 0; i < albaFetched.length; i += 1) {
-      const res = albaFetched[i];
-      if (res.status !== "fulfilled" || !res.value) continue;
-      const innerIframes = [...res.value.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)]
+
+    for (const cand of playerCandidates.slice(0, 2)) {
+      if (signal?.aborted) break;
+      if (/\/splayer\//i.test(cand.url)) {
+        addSplayerTarget(cand.url, cand.ref);
+        continue;
+      }
+      const albaHtml = await fetchProxyText(cand.url, cand.ref, options);
+      if (!albaHtml) continue;
+      const innerIframes = [...albaHtml.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)]
         .map((m) => m[1])
         .filter((u) => u && !/albaplayer\/.*\?serv=/i.test(u));
       for (const inner of innerIframes.slice(0, 2)) {
-        if (!splayerTargets.some((t) => t.url === inner)) {
-          splayerTargets.push({ url: inner, ref: albaPages[i] });
-        }
+        addSplayerTarget(inner, cand.url);
       }
     }
   }
 
   for (const fb of canal.splayerFallbacks || []) {
-    if (!splayerTargets.some((t) => t.url === fb)) {
-      splayerTargets.push({ url: fb, ref: "https://35.shootinggames1.com/" });
-    }
+    addSplayerTarget(fb, "https://36.shootinggames1.com/");
   }
 
-  // Paso 2: Resolver en paralelo todas las fuentes HLS, splayer y DaddyLive
-  const [omxxFhdRes, omxxHdRes, daddyBackupsRes, ...resolvedList] = await Promise.allSettled([
+  // Paso 2: Resolver en paralelo flujos HLS, primer splayer + respaldos DaddyLive
+  const daddyIds = [
+    canal.daddyId,
+    ...(Array.isArray(canal.extraDaddyIds) ? canal.extraDaddyIds : []),
+  ].filter(Boolean);
+
+  const daddyBackupsPromise = Promise.allSettled(
+    daddyIds.map((dId, idx) =>
+      resolveDaddyBackupSources(dId, canal.nombre, idioma, {
+        ...options,
+        suffixOffset: idx * 3,
+      })
+    )
+  ).then((parts) =>
+    parts.flatMap((p) => (p.status === "fulfilled" && Array.isArray(p.value) ? p.value : []))
+  );
+
+  // Resolver splayerTargets: probar el primero y, si no extrae HLS directo, probar el resto
+  const resolveSplayerChain = async () => {
+    const out = [];
+    const targets = splayerTargets.slice(0, 3);
+    if (targets.length === 0) return out;
+    const first = await resolveSplayerPage(
+      targets[0].url,
+      targets[0].ref,
+      { ...canal, idioma },
+      { signal, onRejectedHost }
+    );
+    out.push(first);
+    if (first?.hls?.length > 0 || targets.length === 1 || signal?.aborted) {
+      return out;
+    }
+    const rest = await Promise.allSettled(
+      targets.slice(1).map((tgt) =>
+        resolveSplayerPage(tgt.url, tgt.ref, { ...canal, idioma }, { signal, onRejectedHost })
+      )
+    );
+    for (const r of rest) {
+      if (r.status === "fulfilled" && r.value) out.push(r.value);
+    }
+    return out;
+  };
+
+  const [omxxFhdRes, omxxHdRes, daddyBackups, splayerResults] = await Promise.all([
     omxxFhdPromise,
     omxxHdPromise,
-    resolveDaddyBackupSources(canal.daddyId, canal.nombre, idioma, options),
-    ...splayerTargets
-      .slice(0, 6)
-      .map((tgt) => resolveSplayerPage(tgt.url, tgt.ref, { ...canal, idioma }, { signal, onRejectedHost })),
+    daddyBackupsPromise,
+    resolveSplayerChain(),
   ]);
 
-  if (omxxFhdRes?.status === "fulfilled" && omxxFhdRes.value?.verificado) {
+  if (omxxFhdRes?.verificado) {
     pushUnique(hlsSources, {
-      ...omxxFhdRes.value,
+      ...omxxFhdRes,
       proveedorId: `${canal.id}-fhd`,
       proveedor: "beIN · HTML5 FHD",
       canal: canal.nombre,
@@ -1174,9 +1227,9 @@ async function resolveBeinTunnel(canal, options = {}) {
       forceFullProxy: true,
     });
   }
-  if (omxxHdRes?.status === "fulfilled" && omxxHdRes.value?.verificado) {
+  if (omxxHdRes?.verificado) {
     pushUnique(hlsSources, {
-      ...omxxHdRes.value,
+      ...omxxHdRes,
       proveedorId: `${canal.id}-hd`,
       proveedor: "beIN · HTML5 HD Respaldo",
       canal: `${canal.nombre} · Respaldo HD`,
@@ -1185,25 +1238,26 @@ async function resolveBeinTunnel(canal, options = {}) {
     });
   }
 
-  for (const res of resolvedList) {
-    if (res.status !== "fulfilled" || !res.value) continue;
-    for (const h of res.value.hls) {
+  for (const val of splayerResults || []) {
+    if (!val) continue;
+    for (const h of val.hls || []) {
       pushUnique(hlsSources, { ...h, idioma });
     }
-    if (res.value.iframe) {
-      pushUnique(iframeSources, { ...res.value.iframe, idioma });
+    if (val.iframe) {
+      pushUnique(iframeSources, { ...val.iframe, idioma });
     }
   }
 
-  const backupSources =
-    daddyBackupsRes?.status === "fulfilled" && Array.isArray(daddyBackupsRes.value)
-      ? daddyBackupsRes.value
-      : [];
-  for (const b of backupSources) {
-    seenUrls.add(b.rawUrl || b.url);
+  const dedupedBackups = [];
+  for (const b of daddyBackups || []) {
+    const key = b.rawUrl || b.url;
+    if (key && !seenUrls.has(key)) {
+      seenUrls.add(key);
+      dedupedBackups.push(b);
+    }
   }
 
-  return [...hlsSources, ...iframeSources, ...backupSources];
+  return [...hlsSources, ...dedupedBackups, ...iframeSources];
 }
 
 async function resolveSpanishMulti(canal, options = {}) {

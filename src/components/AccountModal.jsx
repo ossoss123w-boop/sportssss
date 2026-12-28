@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  FIREBASE_PROJECT_ID,
   clearLocalVipCode,
   createVipCode,
   deleteVipCode,
@@ -377,7 +378,7 @@ export default function AccountModal({
   const formatChannelError = (err) => {
     const msg = err instanceof Error ? err.message : "";
     if (/permission|insufficient/i.test(msg)) {
-      return "Sin permisos en Firestore. Publica el archivo firestore.rules en Firebase Console (proyecto digi-d4be4 -> Firestore -> Reglas).";
+      return `Sin permisos en Firestore. Publica el archivo firestore.rules en Firebase Console (proyecto ${FIREBASE_PROJECT_ID} -> Firestore -> Reglas).`;
     }
     return msg || "No se pudo guardar el cambio del canal.";
   };
