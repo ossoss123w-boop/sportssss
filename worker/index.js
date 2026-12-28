@@ -231,6 +231,16 @@ const ALLOWED_HOSTS = [
   "rojadirectaenvivo.pl",
   "tarjetarojatv.online",
   "pelotalibretv.online",
+  "player-backend.restream.io",
+  "player.restream.io",
+  "cloudflarestream.com",
+  "videodelivery.net",
+  "edgenextcdn.net",
+  "freqsyndlin.redbull.com",
+  "edge.wedd48c.top",
+  "wedd48c.top",
+  "51.com.kw",
+  "player.mangomolo.com",
 ];
 
 /**
@@ -2275,6 +2285,9 @@ export default {
         const manifest = await upstream.text();
         if (manifest.length > MAX_MANIFEST_BYTES) {
           return jsonResponse({ error: "Manifiesto HLS demasiado grande" }, 502, corsHeaders);
+        }
+        if (!manifest.includes("#EXTM3U")) {
+          return jsonResponse({ error: "Respuesta upstream sin manifiesto HLS válido (#EXTM3U)" }, 502, corsHeaders);
         }
 
         const streamClass = classifyHlsStream(manifest, effectiveUrl);

@@ -752,9 +752,11 @@ export default function StreamModal({
     let softRecoveringMsg = false;
 
     const initialWatchdogMs =
-      fuentesFiltradas.length <= 1 ? 9000 : FAILOVER_TIMEOUT_MS;
+      fuenteActiva?.forceFullProxy || fuentesFiltradas.length <= 1
+        ? 8500
+        : Math.max(6000, FAILOVER_TIMEOUT_MS);
 
-    // Watchdog adaptativo: 5s en multi-servidor, 9s en servidor único o tras recibir manifiesto
+    // Watchdog adaptativo: 6-8.5s en carga inicial según origen proxy o único servidor
     watchdogRef.current = setTimeout(() => {
       if (!cancelado) {
         saltarASiguienteServidor("Servidor lento (sin respuesta de vídeo)");
@@ -927,9 +929,14 @@ export default function StreamModal({
       };
     }
 
+    const effectiveFullMode = Boolean(
+      hlsFullMode ||
+        fuenteActiva?.forceFullProxy ||
+        /^http:\/\//i.test(fuenteActiva?.rawUrl || "")
+    );
     const streamUrl = normalizarHlsRelativa(
       fuenteActiva.url,
-      hlsFullMode,
+      effectiveFullMode,
       Boolean(fuenteActiva.directPlay)
     );
     activeHlsUrlRef.current = streamUrl;
@@ -952,13 +959,13 @@ export default function StreamModal({
             maxBufferHole: 0.8,
             nudgeOffset: 0.25,
             nudgeMaxRetry: 5,
-            manifestLoadingTimeOut: 6000,
+            manifestLoadingTimeOut: 8000,
             manifestLoadingMaxRetry: 3,
             manifestLoadingRetryDelay: 600,
-            levelLoadingTimeOut: 6000,
+            levelLoadingTimeOut: 8000,
             levelLoadingMaxRetry: 3,
             levelLoadingRetryDelay: 600,
-            fragLoadingTimeOut: 6000,
+            fragLoadingTimeOut: 9000,
             fragLoadingMaxRetry: 4,
             fragLoadingRetryDelay: 600,
           });
@@ -984,7 +991,7 @@ export default function StreamModal({
               if (!cancelado) {
                 saltarASiguienteServidor("El flujo tardó demasiado en entregar vídeo");
               }
-            }, 8000);
+            }, 10000);
             const parsedLevels = Array.isArray(data?.levels)
               ? data.levels
                   .map((lvl, idx) => ({
@@ -1925,7 +1932,7 @@ export default function StreamModal({
                   )}
                   {!reproduciendoConfirmado && !hlsError && (
                     <div className="pointer-events-none absolute bottom-16 left-3 rounded-md bg-black/80 px-2.5 py-1 text-[11px] font-medium text-zinc-200">
-                      Conectando señal HTML5 (salto automático en 5s si no responde)...
+                      Conectando señal HTML5 (salto automático si no responde)...
                     </div>
                   )}
                   {hlsError && (

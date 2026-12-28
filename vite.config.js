@@ -135,6 +135,13 @@ function createApiMiddleware() {
         }
         const effectiveUrl = upstream.url || targetUrl;
         const manifest = await upstream.text();
+        if (!manifest.includes("#EXTM3U")) {
+          res.writeHead(502, {
+            ...CORS_HEADERS,
+            "Content-Type": "text/plain; charset=utf-8",
+          });
+          return res.end("Respuesta upstream sin manifiesto HLS válido (#EXTM3U)");
+        }
         const rewritten = rewriteM3u8Manifest(manifest, effectiveUrl, referer, reqUrl.origin);
         res.writeHead(200, {
           ...CORS_HEADERS,

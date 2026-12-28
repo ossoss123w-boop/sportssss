@@ -17,7 +17,7 @@ export const EMBED_FRAME_HEADERS = {
 const AD_SCRIPT_PATTERN =
   /(ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|aclib|acscdn\.com|czernik\.org|marksdespitelinear\.com|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|waterera\.net|embed\.tawk\.to|puJsDomain|openWindowIFrame|openWindowA|runPop|runAutoTag|llvpn\.com|justestslacked|wpnxiswpuyrfn|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|waust\.at|disable-devtool|cogwayskerb|histats\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
 
-function buildUpstreamHeaders(targetUrl, referer, extraContentType = "") {
+function buildUpstreamHeaders(targetUrl, referer, extraContentType = "", method = "GET") {
   const u = new URL(targetUrl);
   const effectiveRef = referer || `${u.origin}/`;
   let effectiveOrigin = u.origin;
@@ -32,8 +32,10 @@ function buildUpstreamHeaders(targetUrl, referer, extraContentType = "") {
       "text/html,application/xhtml+xml,application/xml;q=0.9,application/vnd.apple.mpegurl,application/x-mpegURL,*/*;q=0.8",
     "Accept-Language": "es-ES,es;q=0.9,en;q=0.8,ar;q=0.7",
     Referer: effectiveRef,
-    Origin: effectiveOrigin,
   };
+  if (method === "POST") {
+    headers.Origin = effectiveOrigin;
+  }
   if (extraContentType) {
     headers["Content-Type"] = extraContentType;
   }
@@ -496,7 +498,12 @@ export async function proxyFetch(targetUrl, referer, options = {}) {
   const allowedMethod = ["GET", "HEAD", "POST"].includes(method) ? method : "GET";
   const init = {
     method: allowedMethod,
-    headers: buildUpstreamHeaders(parsed.toString(), referer, options.contentType || ""),
+    headers: buildUpstreamHeaders(
+      parsed.toString(),
+      referer,
+      options.contentType || "",
+      allowedMethod
+    ),
     redirect: "follow",
     signal: AbortSignal.timeout(7000),
   };
