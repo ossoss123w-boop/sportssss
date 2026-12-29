@@ -737,19 +737,55 @@ export const TV_CHANNELS_24_7 = [
   },
 ];
 
-async function fetchProxyPage(targetUrl, referer, { signal = null, onRejectedHost = null } = {}) {
+function extractChannelHost(rawUrl = "") {
+  try {
+    return new URL(rawUrl).hostname || "";
+  } catch {
+    return "";
+  }
+}
+
+async function fetchProxyPage(
+  targetUrl,
+  referer,
+  { signal = null, onRejectedHost = null, diagnostics = null } = {}
+) {
+  const host = extractChannelHost(targetUrl);
   try {
     const resp = await fetchWithTimeout(buildProxyUrl(targetUrl, referer), {}, 4200, signal);
     if (resp.status === 403) {
       const blocked = await inspectProxyForbidden(resp, targetUrl, "proxy");
       if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+      const errHost = blocked?.rejectedHost || host;
+      diagnostics?.push({
+        code: 403,
+        host: errHost,
+        reason: `HTTP 403 en ${errHost || "origen"}`,
+      });
       return null;
     }
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      diagnostics?.push({
+        code: resp.status,
+        host,
+        reason: `HTTP ${resp.status} en ${host || "origen"}`,
+      });
+      return null;
+    }
     const text = await resp.text();
     const finalUrl = resp.headers?.get?.("X-Final-Url") || targetUrl;
     return { text, finalUrl };
-  } catch {
+  } catch (err) {
+    if (!signal?.aborted) {
+      const isTimeout = err?.name === "AbortError";
+      diagnostics?.push({
+        code: isTimeout ? "TIMEOUT" : "CORS/RED",
+        host,
+        reason: isTimeout
+          ? `Timeout en ${host || "origen"}`
+          : `Error de red/CORS en ${host || "origen"}`,
+      });
+    }
     return null;
   }
 }
@@ -914,8 +950,16 @@ async function resolveStreamxStreamSources(slugs = [], label, idioma, options = 
   const fetched = await Promise.allSettled(
     candidates.map(async ({ host, pageUrl }) => {
       const html = await fetchProxyText(pageUrl, `${host}/canales/`, options);
+      if (!html) return null;
       const decodedUrl = decodeStreamxPlaybackUrl(html);
-      if (!decodedUrl) return null;
+      if (!decodedUrl) {
+        options.diagnostics?.push({
+          code: "SIN_HLS",
+          host: extractChannelHost(host),
+          reason: `Sin flujo HLS en ${extractChannelHost(host) || host}`,
+        });
+        return null;
+      }
       return {
         proveedorId: "streamxhd",
         proveedor: "Fútbol HD · HTML5 Directo",
@@ -958,6 +1002,8 @@ async function resolveStreamxStreamSources(slugs = [], label, idioma, options = 
         idioma,
         exacto: true,
       });
+    } else if (p.status === "fulfilled" && p.value?.probeError) {
+      options.diagnostics?.push(p.value.probeError);
     }
   }
   return verified;
@@ -1017,6 +1063,8 @@ async function resolveTvf90StreamSources(slugs = [], label, idioma, options = {}
         idioma,
         exacto: true,
       });
+    } else if (p.status === "fulfilled" && p.value?.probeError) {
+      options.diagnostics?.push(p.value.probeError);
     }
   }
   return verified;
@@ -1219,6 +1267,8 @@ async function resolveSpanishMulti(canal, options = {}) {
   const hlsSources = [];
   const iframeSources = [];
   const seenUrls = new Set();
+  const diagnostics = [];
+  const extractorOpts = { ...options, diagnostics };
 
   const pushUnique = (targetList, item) => {
     const key = item?.rawUrl || item?.url;
@@ -1227,7 +1277,7 @@ async function resolveSpanishMulti(canal, options = {}) {
     targetList.push(item);
   };
 
-  const omxxPromise =
+  const probeOmxx = () =>
     canal.omxxUrl && !signal?.aborted
       ? probeHlsSource(
           {
@@ -1247,19 +1297,34 @@ async function resolveSpanishMulti(canal, options = {}) {
         )
       : Promise.resolve(null);
 
-  const streamxPromise = resolveStreamxStreamSources(
-    canal.streamxSlugs,
-    canal.nombre,
-    idioma,
-    options
-  );
+  const runExtractorsOnce = async () => {
+    const [omxxRes, streamxRes, tvf90Res] = await Promise.allSettled([
+      probeOmxx(),
+      resolveStreamxStreamSources(canal.streamxSlugs, canal.nombre, idioma, extractorOpts),
+      resolveTvf90StreamSources(canal.tvf90Slugs, canal.nombre, idioma, extractorOpts),
+    ]);
 
-  const tvf90Promise = resolveTvf90StreamSources(
-    canal.tvf90Slugs,
-    canal.nombre,
-    idioma,
-    options
-  );
+    if (omxxRes?.status === "fulfilled" && omxxRes.value?.verificado) {
+      pushUnique(hlsSources, {
+        ...omxxRes.value,
+        forceFullProxy: true,
+      });
+    } else if (omxxRes?.status === "fulfilled" && omxxRes.value?.probeError) {
+      diagnostics.push(omxxRes.value.probeError);
+    }
+
+    if (streamxRes?.status === "fulfilled" && Array.isArray(streamxRes.value)) {
+      for (const s of streamxRes.value) {
+        pushUnique(hlsSources, s);
+      }
+    }
+
+    if (tvf90Res?.status === "fulfilled" && Array.isArray(tvf90Res.value)) {
+      for (const s of tvf90Res.value) {
+        pushUnique(hlsSources, s);
+      }
+    }
+  };
 
   const daddyPromise = resolveDaddyBackupSources(
     canal.daddyId,
@@ -1268,30 +1333,17 @@ async function resolveSpanishMulti(canal, options = {}) {
     options
   );
 
-  const [omxxRes, streamxRes, tvf90Res, daddyRes] = await Promise.allSettled([
-    omxxPromise,
-    streamxPromise,
-    tvf90Promise,
-    daddyPromise,
-  ]);
+  await runExtractorsOnce();
 
-  if (omxxRes?.status === "fulfilled" && omxxRes.value?.verificado) {
-    pushUnique(hlsSources, {
-      ...omxxRes.value,
-      forceFullProxy: true,
-    });
-  }
-
-  if (streamxRes?.status === "fulfilled" && Array.isArray(streamxRes.value)) {
-    for (const s of streamxRes.value) {
-      pushUnique(hlsSources, s);
-    }
-  }
-
-  if (tvf90Res?.status === "fulfilled" && Array.isArray(tvf90Res.value)) {
-    for (const s of tvf90Res.value) {
-      pushUnique(hlsSources, s);
-    }
+  // Orden obligatorio: extractor + probe -> 1 reintento del extractor si no hay HLS -> solo entonces degradar a embed/daddy
+  const hasAnyExtractorInput = Boolean(
+    canal.omxxUrl ||
+      (Array.isArray(canal.streamxSlugs) && canal.streamxSlugs.length > 0) ||
+      (Array.isArray(canal.tvf90Slugs) && canal.tvf90Slugs.length > 0)
+  );
+  if (hlsSources.length === 0 && hasAnyExtractorInput && !signal?.aborted) {
+    diagnostics.length = 0;
+    await runExtractorsOnce();
   }
 
   for (const entry of canal.backupM3u8Urls || []) {
@@ -1313,8 +1365,9 @@ async function resolveSpanishMulti(canal, options = {}) {
     });
   }
 
-  if (daddyRes?.status === "fulfilled" && Array.isArray(daddyRes.value)) {
-    for (const b of daddyRes.value) {
+  const daddyRes = await Promise.resolve(daddyPromise).catch(() => []);
+  if (Array.isArray(daddyRes)) {
+    for (const b of daddyRes) {
       pushUnique(iframeSources, b);
     }
   }
@@ -1333,6 +1386,18 @@ async function resolveSpanishMulti(canal, options = {}) {
       verificado: true,
       exacto: true,
     });
+  }
+
+  const uniqueReasons = Array.from(
+    new Set(diagnostics.map((d) => d?.reason).filter(Boolean))
+  ).slice(0, 3);
+  const diagText = uniqueReasons.join(" · ");
+
+  if (hlsSources.length === 0 && diagText && iframeSources.length > 0) {
+    return iframeSources.map((src) => ({
+      ...src,
+      extractorDiagnostics: diagText,
+    }));
   }
 
   return [...hlsSources, ...iframeSources];
@@ -1508,6 +1573,51 @@ export function filterActiveChannels(channels = [], overridesMap = {}) {
   return applyChannelOverridesToList(channels, overridesMap).filter((c) => !c.paused);
 }
 
+const relayHealthCache = new Map();
+const RELAY_HEALTH_TTL_MS = 15000;
+
+export async function checkRelayHealth(baseUrl, signal = null) {
+  const cleanBase = String(baseUrl || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\/.+/i.test(cleanBase)) {
+    return { ok: false, code: "SIN_URL", host: "", reason: "VITE_RELAY_BASE no configurada" };
+  }
+  const host = extractChannelHost(cleanBase);
+  const cached = relayHealthCache.get(cleanBase);
+  if (cached && Date.now() - cached.ts < RELAY_HEALTH_TTL_MS) {
+    return cached.result;
+  }
+
+  try {
+    const resp = await fetchWithTimeout(`${cleanBase}/health`, { mode: "cors" }, 2500, signal);
+    const result =
+      resp.status === 200
+        ? { ok: true, code: 200, host, reason: "" }
+        : {
+            ok: false,
+            code: resp.status,
+            host,
+            reason: `Relay ${host}/health devolvió HTTP ${resp.status}`,
+          };
+    relayHealthCache.set(cleanBase, { ts: Date.now(), result });
+    return result;
+  } catch (err) {
+    if (signal?.aborted) {
+      return { ok: false, code: "ABORTED", host, reason: "Comprobación cancelada" };
+    }
+    const isTimeout = err?.name === "AbortError";
+    const result = {
+      ok: false,
+      code: isTimeout ? "TIMEOUT" : "CORS/RED",
+      host,
+      reason: isTimeout
+        ? `Timeout (2.5 s) en ${host}/health`
+        : `Sin respuesta o CORS bloqueado en ${host}/health`,
+    };
+    relayHealthCache.set(cleanBase, { ts: Date.now(), result });
+    return result;
+  }
+}
+
 export function getGlobalRelayBaseUrl() {
   const raw =
     typeof import.meta !== "undefined" && import.meta.env
@@ -1537,20 +1647,19 @@ function buildRelayMasterUrl(baseUrl, channelId) {
   return `${cleanBase}/c/${encodeURIComponent(channelId)}/master.m3u8`;
 }
 
-function buildRelaySource(canal, baseUrl) {
+export function buildRelaySource(canal, baseUrl) {
   const masterUrl = buildRelayMasterUrl(baseUrl, canal?.id);
   if (!masterUrl) return null;
-  const isHttps = /^https:\/\//i.test(masterUrl);
   return {
     proveedorId: `${canal.id}-relay`,
     proveedor: "Relay Externo · HLS",
     canal: canal.nombre,
     tipo: "hls",
-    url: isHttps ? masterUrl : `${buildHlsUrl(masterUrl, masterUrl)}&full=1`,
+    url: masterUrl,
     rawUrl: masterUrl,
     referer: masterUrl,
-    directPlay: isHttps,
-    forceFullProxy: !isHttps,
+    directPlay: true,
+    forceFullProxy: false,
     calidad: canal.calidad || "1080p",
     idioma: canal.idioma || "AR",
     verificado: true,
@@ -1736,10 +1845,20 @@ export async function resolverCanalTv24(canal, options = {}) {
     return [];
   }
 
+  let relayHealthError = null;
+  let checkedRelayUrl = "";
+
   if (effectiveCanal.playMode === "relay") {
-    const customSources = resolveCustomChannelSources(effectiveCanal);
-    if (customSources.length > 0) {
-      return customSources;
+    const relayBase = getRelayBaseUrl(effectiveCanal);
+    if (relayBase) {
+      checkedRelayUrl = relayBase;
+      const health = await checkRelayHealth(relayBase, options.signal);
+      if (health.ok) {
+        const relaySrc = buildRelaySource(effectiveCanal, relayBase);
+        if (relaySrc) return [relaySrc];
+      } else {
+        relayHealthError = health;
+      }
     }
   } else if (effectiveCanal.customUrl) {
     const customSources = resolveCustomChannelSources(effectiveCanal);
@@ -1750,17 +1869,27 @@ export async function resolverCanalTv24(canal, options = {}) {
 
   if (effectiveCanal.requiresRelay) {
     const globalRelay = getGlobalRelayBaseUrl();
-    if (globalRelay) {
-      const relaySrc = buildRelaySource(effectiveCanal, globalRelay);
-      if (relaySrc) return [relaySrc];
+    if (globalRelay && globalRelay !== checkedRelayUrl) {
+      const health = await checkRelayHealth(globalRelay, options.signal);
+      if (health.ok) {
+        const relaySrc = buildRelaySource(effectiveCanal, globalRelay);
+        if (relaySrc) return [relaySrc];
+      } else if (!relayHealthError) {
+        relayHealthError = health;
+      }
     }
   }
 
+  const withRelayDiag = (list) =>
+    relayHealthError && Array.isArray(list) && list.length > 0
+      ? list.map((item) => ({ ...item, relayHealthError }))
+      : list;
+
   if (effectiveCanal.tipo === "snrt-easybroadcast") {
-    return resolveSnrtEasyBroadcast(effectiveCanal, options);
+    return withRelayDiag(await resolveSnrtEasyBroadcast(effectiveCanal, options));
   }
   if (effectiveCanal.tipo === "restream") {
-    return resolveRestreamChannel(effectiveCanal, options);
+    return withRelayDiag(await resolveRestreamChannel(effectiveCanal, options));
   }
   if (effectiveCanal.tipo === "hls" && effectiveCanal.m3u8Url) {
     const entries = [
@@ -1824,15 +1953,15 @@ export async function resolverCanalTv24(canal, options = {}) {
         }
       }
     }
-    return [...primarySources, ...extraBackups];
+    return withRelayDiag([...primarySources, ...extraBackups]);
   }
 
   if (effectiveCanal.tipo === "bein-tunnel") {
-    return resolveBeinTunnel(effectiveCanal, options);
+    return withRelayDiag(await resolveBeinTunnel(effectiveCanal, options));
   }
 
   if (effectiveCanal.tipo === "es-multi") {
-    return resolveSpanishMulti(effectiveCanal, options);
+    return withRelayDiag(await resolveSpanishMulti(effectiveCanal, options));
   }
 
   return [];

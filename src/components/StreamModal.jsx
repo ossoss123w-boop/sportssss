@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { PROVEEDORES, buscarFuentesEvento, porDeporte } from "../providers/index.js";
 import { probeHlsSource } from "../providers/_extractor.js";
-import { TV_CHANNELS_24_7, getRelayBaseUrl, resolverCanalTv24 } from "../services/tvChannels.js";
+import { TV_CHANNELS_24_7, checkRelayHealth, getRelayBaseUrl, resolverCanalTv24 } from "../services/tvChannels.js";
 import {
   fetchProviderRanking,
   fetchWithTimeout,
@@ -54,7 +54,7 @@ function formatMmSs(totalSeconds) {
 
 function normalizarHlsRelativa(url, fullMode = false, directPlay = false) {
   if (!url) return "";
-  if (directPlay && /^https:\/\//i.test(url)) {
+  if (directPlay && /^https?:\/\//i.test(url)) {
     return url;
   }
   let base = url;
@@ -65,6 +65,14 @@ function normalizarHlsRelativa(url, fullMode = false, directPlay = false) {
     base += `${base.includes("?") ? "&" : "?"}full=1`;
   }
   return base;
+}
+
+function extraerHostSeguro(rawUrl = "") {
+  try {
+    return new URL(rawUrl).hostname || "";
+  } catch {
+    return "";
+  }
 }
 
 function buildHlsProxyUrl(rawStreamUrl, referer = "") {
@@ -159,6 +167,7 @@ export default function StreamModal({
   const [relayHealth, setRelayHealth] = useState({ status: "idle", detail: "" });
   const [bypassRelayGate, setBypassRelayGate] = useState(false);
   const [relayGateNonce, setRelayGateNonce] = useState(0);
+  const [iframeGate, setIframeGate] = useState({ key: "", status: "loading", reason: "" });
 
   const playerContainerRef = useRef(null);
   const videoRef = useRef(null);
@@ -327,6 +336,7 @@ export default function StreamModal({
     setRelayHealth({ status: "idle", detail: "" });
     setBypassRelayGate(false);
     setRelayGateNonce(0);
+    setIframeGate({ key: "", status: "loading", reason: "" });
     attempted1080KeysRef.current = new Set();
     if (enhanceNoticeTimerRef.current) {
       clearTimeout(enhanceNoticeTimerRef.current);
@@ -364,13 +374,13 @@ export default function StreamModal({
     [fuentes]
   );
   const isRelayGateCandidate = Boolean(
-    evento?.requiresRelay && !relayBaseConfig && !hasVerifiedHlsSource && !bypassRelayGate
+    evento?.requiresRelay && !hasVerifiedHlsSource && !bypassRelayGate
   );
   const shouldBlockForRelayGate = Boolean(
     isRelayGateCandidate && relayHealth.status !== "ready"
   );
 
-  // Puerta de salud para canales requiresRelay sin relay configurado: evita montar players grises rotos
+  // Puerta doble de salud para canales requiresRelay: exige VITE_RELAY_BASE no vacía Y /health == 200
   useEffect(() => {
     if (!evento?.id || !isRelayGateCandidate || cargando || isFreeLocked) {
       if (!isRelayGateCandidate) {
@@ -384,6 +394,21 @@ export default function StreamModal({
     setRelayHealth({ status: "checking", detail: "" });
 
     const verifyRelayOrDirectHealth = async () => {
+      let relayErrDetail = "";
+      if (relayBaseConfig) {
+        const rHealth = await checkRelayHealth(relayBaseConfig, ctrl.signal);
+        if (cancelled || ctrl.signal.aborted) return;
+        if (rHealth.ok) {
+          setRelayHealth({ status: "ready", detail: "" });
+          return;
+        }
+        relayErrDetail = rHealth.reason || "";
+      } else {
+        const prevRelayErr = fuentes.find((f) => f?.relayHealthError?.reason)?.relayHealthError;
+        if (prevRelayErr?.reason) relayErrDetail = prevRelayErr.reason;
+      }
+
+      const probeErrors = [];
       const unverifiedHls = fuentes.filter((f) => f && f.tipo === "hls" && !f.verificado).slice(0, 2);
       for (const cand of unverifiedHls) {
         if (cancelled || ctrl.signal.aborted) return;
@@ -394,26 +419,37 @@ export default function StreamModal({
           setRelayHealth({ status: "ready", detail: "" });
           return;
         }
+        if (probed?.probeError?.reason) {
+          probeErrors.push(probed.probeError.reason);
+        }
       }
 
       const [healthRes, rankingRes] = await Promise.allSettled([
         fetchWithTimeout("/api/health", {}, 2500, ctrl.signal).then((r) =>
-          r.ok ? r.json() : null
+          r.ok ? { ok: true, status: r.status } : { ok: false, status: r.status }
         ),
         fetchProviderRanking(ctrl.signal),
       ]);
 
       if (cancelled || ctrl.signal.aborted) return;
 
-      const healthJson = healthRes.status === "fulfilled" ? healthRes.value : null;
+      const healthVal = healthRes.status === "fulfilled" ? healthRes.value : null;
       const rankingJson = rankingRes.status === "fulfilled" ? rankingRes.value : null;
       const daddyTarget = rankingJson?.targets?.daddylive;
+      const extractorDiag = fuentes.find((f) => f?.extractorDiagnostics)?.extractorDiagnostics || "";
 
-      let detail = "";
-      if (daddyliveStatusText(daddyTarget)) {
-        detail = daddyliveStatusText(daddyTarget);
-      } else if (healthJson && healthJson.ok) {
-        detail = "El respaldo directo depende de bloqueo de operadora / Turnstile en tu red.";
+      const parts = [
+        relayErrDetail,
+        ...Array.from(new Set(probeErrors)),
+        extractorDiag,
+        daddyliveStatusText(daddyTarget),
+      ].filter(Boolean);
+
+      let detail = parts.join(" · ");
+      if (!detail) {
+        detail = healthVal?.ok
+          ? "Origen directo bloqueado (HTTP 403 / Turnstile en dlstreams.pk) — sin relay activo."
+          : `Error en /api/health (${healthVal?.status || "CORS/Red"}) — sin relay activo.`;
       }
 
       setRelayHealth({ status: "blocked", detail });
@@ -432,6 +468,7 @@ export default function StreamModal({
     isFreeLocked,
     isRelayGateCandidate,
     onRejectedHost,
+    relayBaseConfig,
     relayGateNonce,
   ]);
 
@@ -835,28 +872,44 @@ export default function StreamModal({
     const video = videoRef.current;
     if (!video) return undefined;
 
+    const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    const INITIAL_GRACE_MS = 12000;
     let cancelado = false;
     let hasPlayedHere = false;
     let lastVideoTime = Number(video.currentTime || 0);
-    let ultimoFrame = typeof performance !== "undefined" ? performance.now() : Date.now();
+    let ultimoFrame = nowMs();
+    let graceUntil = ultimoFrame + INITIAL_GRACE_MS;
     let waitingStartedAt = 0;
     let lastBufferStallAt = 0;
     let rvfcHandle = 0;
     let networkRetryTimer = null;
     let softRecoveryTried = false;
     let softRecoveringMsg = false;
+    let fragRetryCount = 0;
+    let networkRetryStep = 0;
+    let recentFatalTimes = [];
 
-    const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    const resetWatchdogCounters = () => {
+      ultimoFrame = nowMs();
+      waitingStartedAt = 0;
+      lastBufferStallAt = 0;
+      softRecoveryTried = false;
+      softRecoveringMsg = false;
+      fragRetryCount = 0;
+      networkRetryStep = 0;
+      recentFatalTimes = [];
+    };
+
     const enSegundoPlano = () =>
       typeof document !== "undefined" && document.visibilityState !== "visible";
     const supportsRvfc = typeof video.requestVideoFrameCallback === "function";
 
     const initialWatchdogMs =
       fuenteActiva?.forceFullProxy || fuentesFiltradas.length <= 1
-        ? 8500
-        : Math.max(6000, FAILOVER_TIMEOUT_MS);
+        ? 12000
+        : Math.max(12000, FAILOVER_TIMEOUT_MS);
 
-    // Watchdog adaptativo: 6-8.5s en carga inicial según origen proxy o único servidor
+    // Ventana de gracia inicial de 12 s en carga / arranque
     watchdogRef.current = setTimeout(() => {
       if (!cancelado) {
         saltarASiguienteServidor("Servidor lento (sin respuesta de vídeo)");
@@ -870,11 +923,7 @@ export default function StreamModal({
       everConfirmedRef.current = true;
       autoCycleCountRef.current = 0;
       lastVideoTime = Number(video.currentTime || 0);
-      ultimoFrame = nowMs();
-      waitingStartedAt = 0;
-      lastBufferStallAt = 0;
-      softRecoveryTried = false;
-      softRecoveringMsg = false;
+      resetWatchdogCounters();
       setReproduciendoConfirmado(true);
       setReproduciendo(!video.paused);
       setHlsError("");
@@ -903,8 +952,10 @@ export default function StreamModal({
     };
 
     const onVisibilityChange = () => {
-      ultimoFrame = nowMs();
-      waitingStartedAt = 0;
+      resetWatchdogCounters();
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        graceUntil = Math.max(graceUntil, nowMs() + 4000);
+      }
     };
 
     const actualizarResolucionVideo = () => {
@@ -983,15 +1034,18 @@ export default function StreamModal({
       }
     }
 
-    // Monitor anti-cortes con rVFC + guarda de segundo plano + señales waiting/stalled/bufferStalledError
+    // Monitor anti-cortes con rVFC + ventana de gracia 12 s + guarda de segundo plano con reset de contadores
     const antiCorteInterval = setInterval(() => {
       if (cancelado || !hasPlayedHere) return;
       if (enSegundoPlano() || video.paused || !reproduciendoIntentRef.current) {
-        ultimoFrame = nowMs();
-        waitingStartedAt = 0;
+        resetWatchdogCounters();
         return;
       }
       const currentTs = nowMs();
+      if (currentTs < graceUntil) {
+        ultimoFrame = currentTs;
+        return;
+      }
       const curTime = Number(video.currentTime || 0);
       if (curTime > lastVideoTime + 0.05) {
         lastVideoTime = curTime;
@@ -1106,11 +1160,13 @@ export default function StreamModal({
       };
     }
 
-    const effectiveFullMode = Boolean(
-      hlsFullMode ||
-        fuenteActiva?.forceFullProxy ||
-        /^http:\/\//i.test(fuenteActiva?.rawUrl || "")
-    );
+    const effectiveFullMode = fuenteActiva?.directPlay
+      ? false
+      : Boolean(
+          hlsFullMode ||
+            fuenteActiva?.forceFullProxy ||
+            /^http:\/\//i.test(fuenteActiva?.rawUrl || "")
+        );
     const streamUrl = normalizarHlsRelativa(
       fuenteActiva.url,
       effectiveFullMode,
@@ -1155,8 +1211,6 @@ export default function StreamModal({
 
           const NETWORK_BACKOFF_MS = [500, 1000, 2000];
           let recoveredMedia = false;
-          let networkRetryStep = 0;
-          let recentFatalTimes = [];
 
           hls.loadSource(streamUrl);
           hls.attachMedia(video);
@@ -1169,13 +1223,14 @@ export default function StreamModal({
 
           hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
             if (cancelado) return;
-            // El manifiesto respondió vivo: dar margen real para descargar claves AES-128 y primer segmento
+            // El manifiesto respondió vivo: dar ventana de gracia real (12 s) para claves AES-128 y primer segmento
             limpiarWatchdog();
+            graceUntil = Math.max(graceUntil, nowMs() + INITIAL_GRACE_MS);
             watchdogRef.current = setTimeout(() => {
               if (!cancelado) {
                 saltarASiguienteServidor("El flujo tardó demasiado en entregar vídeo");
               }
-            }, 10000);
+            }, INITIAL_GRACE_MS);
             const parsedLevels = Array.isArray(data?.levels)
               ? data.levels
                   .map((lvl, idx) => ({
@@ -1202,10 +1257,22 @@ export default function StreamModal({
             intentarPlayDirecto();
           });
 
+          hls.on(Hls.Events.FRAG_LOADED, () => {
+            fragRetryCount = 0;
+            networkRetryStep = 0;
+            lastBufferStallAt = 0;
+          });
+
           hls.on(Hls.Events.FRAG_BUFFERED, () => {
+            fragRetryCount = 0;
             networkRetryStep = 0;
             lastBufferStallAt = 0;
             intentarPlayAlTenerBuffer();
+          });
+
+          hls.on(Hls.Events.LEVEL_LOADED, () => {
+            networkRetryStep = 0;
+            recentFatalTimes = [];
           });
 
           hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
@@ -1221,6 +1288,9 @@ export default function StreamModal({
 
             if (data?.details === Hls.ErrorDetails?.BUFFER_STALLED_ERROR) {
               lastBufferStallAt = nowMs();
+            }
+            if (data?.details === Hls.ErrorDetails?.FRAG_LOAD_ERROR) {
+              fragRetryCount += 1;
             }
 
             if (!data.fatal) return;
@@ -1357,13 +1427,14 @@ export default function StreamModal({
     shouldBlockForRelayGate,
   ]);
 
-  // Activar proxy de segmentos solo cuando es necesario (orígenes HTTP o sin CORS), si no modo económico
+  // Activar proxy de segmentos solo cuando es necesario (orígenes HTTP o sin CORS; nunca para directPlay/relay)
   useEffect(() => {
     const needsFull = Boolean(
-      fuenteBase?.forceFullProxy || /^http:\/\//i.test(fuenteBase?.rawUrl || "")
+      !fuenteBase?.directPlay &&
+        (fuenteBase?.forceFullProxy || /^http:\/\//i.test(fuenteBase?.rawUrl || ""))
     );
     setHlsFullMode(needsFull);
-  }, [fuenteBase?.forceFullProxy, fuenteBase?.rawUrl, fuenteBaseUrl, evento?.id]);
+  }, [fuenteBase?.directPlay, fuenteBase?.forceFullProxy, fuenteBase?.rawUrl, fuenteBaseUrl, evento?.id]);
 
   const fuenteUrlKey = fuenteBase?.url || "";
   const fuenteRawKey = fuenteBase?.rawUrl || "";
@@ -1390,7 +1461,10 @@ export default function StreamModal({
     [fuenteUrlKey]
   );
 
-  // Timer de 5 s para embeds iframe y escucha de postMessage (403 ALLOWED_HOSTS + bm:hls-discovered)
+  const activeIframeKey = `${fuenteUrlKey}-${modoEmbed}-${iframeReloadKey}`;
+  const embedHostLabel = extraerHostSeguro(fuenteRawKey || fuenteUrlKey) || "servidor externo";
+
+  // Wrapper anti-fallos para embeds iframe: timeout 8 s + comprobación de red + postMessage
   useEffect(() => {
     limpiarIframeTimer();
     setIframeAviso("");
@@ -1400,13 +1474,43 @@ export default function StreamModal({
       return undefined;
     }
 
+    let cancelled = false;
+    const probeCtrl = new AbortController();
+    setIframeGate({ key: activeIframeKey, status: "loading", reason: "" });
+
     iframeTimerRef.current = setTimeout(() => {
-      setIframeAviso(
-        modoEmbed === "proxy"
-          ? "El iframe vía Túnel Proxy Pro tarda más de 5 s. Comprueba si el servidor bloquea proxies o prueba «Directo» / «Siguiente servidor»."
-          : "El reproductor externo tarda más de 5 s en responder o bloquea el embed. Prueba «Túnel Proxy Pro» o «Siguiente servidor»."
+      if (cancelled) return;
+      setIframeGate((prev) => {
+        if (prev.key !== activeIframeKey || prev.status === "ready" || prev.status === "error") {
+          return prev;
+        }
+        return {
+          key: activeIframeKey,
+          status: "error",
+          reason: `Timeout (8 s) sin respuesta desde ${embedHostLabel}`,
+        };
+      });
+    }, 8000);
+
+    // Sondeo de red real hacia el host embed para detectar DNS bloqueado o caída antes de dejar el lienzo gris
+    if (modoEmbed !== "proxy" && /^https?:\/\//i.test(fuenteRawKey || fuenteUrlKey)) {
+      const targetReachUrl = fuenteRawKey || fuenteUrlKey;
+      fetchWithTimeout(targetReachUrl, { mode: "no-cors" }, 5000, probeCtrl.signal).catch(
+        (err) => {
+          if (cancelled || probeCtrl.signal.aborted || err?.name === "AbortError") return;
+          limpiarIframeTimer();
+          setIframeGate((prev) =>
+            prev.key === activeIframeKey && prev.status !== "ready"
+              ? {
+                  key: activeIframeKey,
+                  status: "error",
+                  reason: `CORS / bloqueo de red o DNS hacia ${embedHostLabel}`,
+                }
+              : prev
+          );
+        }
       );
-    }, FAILOVER_TIMEOUT_MS);
+    }
 
     const proxyUrl = buildSafeProxyEmbedUrl({
       url: fuenteUrlKey,
@@ -1470,10 +1574,15 @@ export default function StreamModal({
         setModoEmbed("sandbox");
         setProxyBlockedHost(null);
         setAutoSkipAviso(
-          `Dominio ${rejectedHost || "externo"} sin túnel proxy — cambiando a Anti-Popups...`
+          `HTTP 403 (${rejectedHost || embedHostLabel}) en túnel proxy — cambiando a Anti-Popups...`
         );
       } else {
         setProxyBlockedHost({ rejectedHost: rejectedHost || "(desconocido)", message });
+        setIframeGate({
+          key: activeIframeKey,
+          status: "error",
+          reason: `HTTP 403 en ${rejectedHost || embedHostLabel} (${message})`,
+        });
       }
       limpiarIframeTimer();
       setIframeAviso("");
@@ -1483,6 +1592,8 @@ export default function StreamModal({
 
     const iframeEl = iframeRef.current;
     return () => {
+      cancelled = true;
+      probeCtrl.abort();
       window.removeEventListener("message", onMessage);
       limpiarIframeTimer();
       if (iframeEl) {
@@ -1494,6 +1605,8 @@ export default function StreamModal({
       }
     };
   }, [
+    activeIframeKey,
+    embedHostLabel,
     evento?.id,
     fuenteUrlKey,
     fuenteRawKey,
@@ -2248,49 +2361,166 @@ export default function StreamModal({
                     </div>
                   )}
                 </>
+              ) : iframeGate.key === activeIframeKey && iframeGate.status === "error" ? (
+                <div
+                  className={`relative z-10 flex h-full w-full flex-col items-center justify-center gap-3.5 bg-[#090D14] px-6 text-center ${
+                    zappingMode ? "pb-24" : ""
+                  }`}
+                >
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-red-400/35 bg-red-400/10 text-red-300">
+                    <AlertCircle className="h-6 w-6" />
+                  </div>
+                  <div className="max-w-lg space-y-1.5">
+                    <h3 className="font-display text-base font-bold text-white sm:text-lg">
+                      No se pudo abrir el reproductor externo ({embedHostLabel})
+                    </h3>
+                    <p className="text-xs leading-relaxed text-zinc-300 sm:text-sm">
+                      {iframeGate.reason}
+                    </p>
+                    {fuenteActiva.extractorDiagnostics && (
+                      <p className="text-[11px] text-zinc-400">
+                        Extractor previo: {fuenteActiva.extractorDiagnostics}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      data-focusable="true"
+                      onClick={() => {
+                        setIframeGate({ key: activeIframeKey, status: "loading", reason: "" });
+                        setIframeReloadKey((k) => k + 1);
+                      }}
+                      className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Reintentar
+                    </button>
+                    {fuentesFiltradas.length > 1 && (
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={irSiguienteFuenteOCanal}
+                        className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-white/35 hover:bg-[#1C2434]"
+                      >
+                        Siguiente servidor
+                      </button>
+                    )}
+                    {modoEmbed !== "direct" && (
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={() => setModoEmbed("direct")}
+                        className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-white/35 hover:bg-[#1C2434]"
+                      >
+                        Probar Directo
+                      </button>
+                    )}
+                    {modoEmbed !== "proxy" && buildSafeProxyEmbedUrl(fuenteActiva) && (
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={() => setModoEmbed("proxy")}
+                        className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-400/15 px-4 py-2 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-400/25"
+                      >
+                        Túnel Proxy Pro
+                      </button>
+                    )}
+                    <a
+                      href={fuenteActiva.rawUrl || fuenteActiva.url}
+                      data-focusable="true"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1C2434]"
+                    >
+                      Abrir fuente original
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                </div>
               ) : (
-                <iframe
-                  ref={iframeRef}
-                  key={`${fuenteActiva.url}-${modoEmbed}-${iframeReloadKey}`}
-                  src={
-                    modoEmbed === "proxy" && buildSafeProxyEmbedUrl(fuenteActiva)
-                      ? buildSafeProxyEmbedUrl(fuenteActiva)
-                      : fuenteActiva.url
-                  }
-                  onLoad={() => {
-                    limpiarIframeTimer();
-                    if (modoEmbed === "proxy") {
+                <div className="relative h-full w-full bg-black">
+                  {iframeGate.key === activeIframeKey && iframeGate.status === "loading" && (
+                    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/85 px-6 text-center">
+                      <Loader2 className="h-7 w-7 animate-spin text-amber-400" />
+                      <p className="text-xs font-semibold text-zinc-200">
+                        Conectando con {embedHostLabel}...
+                      </p>
+                    </div>
+                  )}
+                  <iframe
+                    ref={iframeRef}
+                    key={activeIframeKey}
+                    src={
+                      modoEmbed === "proxy" && buildSafeProxyEmbedUrl(fuenteActiva)
+                        ? buildSafeProxyEmbedUrl(fuenteActiva)
+                        : fuenteActiva.url
+                    }
+                    onLoad={() => {
+                      limpiarIframeTimer();
                       try {
-                        const txt = iframeRef.current?.contentDocument?.body?.innerText || "";
-                        if (/Verification failed/i.test(txt)) {
-                          if (fuentesFiltradas.length > 1) {
-                            saltarASiguienteServidor("Antibot en proxy — probando túnel alternativo");
-                          } else {
-                            setIframeAviso(
-                              "El servidor bloqueó el túnel proxy con antibot (Verification failed). Prueba «Directo» o «Siguiente servidor»."
-                            );
-                          }
+                        const href = iframeRef.current?.contentWindow?.location?.href;
+                        if (href === "about:blank") {
+                          setIframeGate((prev) =>
+                            prev.key === activeIframeKey
+                              ? {
+                                  key: activeIframeKey,
+                                  status: "error",
+                                  reason: `Iframe vacío (about:blank) en ${embedHostLabel}`,
+                                }
+                              : prev
+                          );
+                          return;
                         }
                       } catch {
-                        // Cross-origin frame (p. ej. Worker en otro origen): no inspeccionar
+                        // Cross-origin: SOP impide leer location, significa que cargó un documento externo real
                       }
-                    }
-                  }}
-                  title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
-                  tabIndex={zappingMode ? -1 : undefined}
-                  className={`h-full w-full border-0 bg-black ${
-                    zappingMode ? "pointer-events-none" : ""
-                  }`}
-                  {...(modoEmbed === "sandbox"
-                    ? {
-                        sandbox:
-                          "allow-scripts allow-same-origin allow-forms allow-presentation",
+
+                      if (modoEmbed === "proxy") {
+                        try {
+                          const txt = iframeRef.current?.contentDocument?.body?.innerText || "";
+                          const failMatch = txt.match(
+                            /(Verification failed|HTTP\s*(?:403|404|502|503|504)|Host\s+bloqueado)/i
+                          );
+                          if (failMatch) {
+                            if (fuentesFiltradas.length > 1) {
+                              saltarASiguienteServidor(`${failMatch[1]} en ${embedHostLabel}`);
+                            } else {
+                              setIframeGate({
+                                key: activeIframeKey,
+                                status: "error",
+                                reason: `${failMatch[1]} en ${embedHostLabel} vía túnel proxy`,
+                              });
+                            }
+                            return;
+                          }
+                        } catch {
+                          // Cross-origin frame: no inspeccionar DOM
+                        }
                       }
-                    : {})}
-                  allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                  allowFullScreen
-                  referrerPolicy="strict-origin-when-cross-origin"
-                />
+
+                      setIframeGate((prev) =>
+                        prev.key === activeIframeKey && prev.status !== "error"
+                          ? { key: activeIframeKey, status: "ready", reason: "" }
+                          : prev
+                      );
+                    }}
+                    title={`${tituloEvento} - ${fuenteActiva.proveedor}`}
+                    tabIndex={zappingMode ? -1 : undefined}
+                    className={`h-full w-full border-0 bg-black ${
+                      zappingMode ? "pointer-events-none" : ""
+                    }`}
+                    {...(modoEmbed === "sandbox"
+                      ? {
+                          sandbox:
+                            "allow-scripts allow-same-origin allow-popups allow-forms allow-presentation",
+                        }
+                      : {})}
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                    allowFullScreen
+                    referrerPolicy="strict-origin-when-cross-origin"
+                  />
+                </div>
               )
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
@@ -2937,13 +3167,15 @@ export default function StreamModal({
 function daddyliveStatusText(target) {
   if (!target || typeof target !== "object") return "";
   if (target.status === "blocked") {
-    return "Estado del origen: protegido por antibot / Turnstile (403/503 en Edge).";
+    const codeStr = target.httpStatus ? `HTTP ${target.httpStatus}` : "403/503";
+    return `Origen thedaddy.pk: ${codeStr} (Turnstile / antibot).`;
   }
   if (target.status === "fail") {
-    return "Estado del origen: sin respuesta directa desde Edge.";
+    const codeStr = target.httpStatus ? `HTTP ${target.httpStatus}` : "Timeout / CORS";
+    return `Origen thedaddy.pk: ${codeStr}.`;
   }
-  if (target.status === "ok" && target.avgTtfbMs > 0) {
-    return `Estado del origen: alcanzable (${target.avgTtfbMs} ms) — el flujo requiere relay con sesión/IP fija.`;
+  if (target.status === "ok") {
+    return `Origen thedaddy.pk: HTTP ${target.httpStatus || 200} en HTML — el flujo HLS exige relay con IP fija y cookies.`;
   }
   return "";
 }

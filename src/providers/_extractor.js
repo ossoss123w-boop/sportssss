@@ -597,19 +597,54 @@ function qualityFromResolution(maxWidth, maxHeight, fallback = "720p") {
  * Parses real #EXT-X-STREAM-INF RESOLUTION=WxH (e.g. 1920x1080 vs 1280x720)
  * and verifies the highest-resolution variant segment in <=3.5s.
  */
+function extractSafeHost(rawUrl = "") {
+  try {
+    return new URL(rawUrl).hostname || "";
+  } catch {
+    return "";
+  }
+}
+
 export async function probeHlsSource(source, options = {}) {
   const { signal = null, onRejectedHost = null } = options;
   if (!source || source.tipo !== "hls") return source;
+  const targetHost = extractSafeHost(source.rawUrl || source.url);
   try {
     const resp = await fetchWithTimeout(source.url, {}, 3500, signal);
     if (resp.status === 403) {
       const blocked = await inspectProxyForbidden(resp, source.rawUrl || source.url, "hls");
       if (blocked?.rejectedHost) onRejectedHost?.(blocked);
-      return { ...source, verificado: false, rejectedHost: blocked?.rejectedHost || "" };
+      const errHost = blocked?.rejectedHost || targetHost;
+      return {
+        ...source,
+        verificado: false,
+        rejectedHost: blocked?.rejectedHost || "",
+        probeError: { code: 403, host: errHost, reason: `HTTP 403 en ${errHost || "origen"}` },
+      };
     }
-    if (!resp.ok) return { ...source, verificado: false };
+    if (!resp.ok) {
+      return {
+        ...source,
+        verificado: false,
+        probeError: {
+          code: resp.status,
+          host: targetHost,
+          reason: `HTTP ${resp.status} en ${targetHost || "origen"}`,
+        },
+      };
+    }
     const manifest = await resp.text();
-    if (!manifest.includes("#EXTM3U")) return { ...source, verificado: false };
+    if (!manifest.includes("#EXTM3U")) {
+      return {
+        ...source,
+        verificado: false,
+        probeError: {
+          code: 502,
+          host: targetHost,
+          reason: `Respuesta sin #EXTM3U en ${targetHost || "origen"}`,
+        },
+      };
+    }
 
     const streamClass = resp.headers.get("X-BM-Stream-Class") || "";
     const variants = parseMasterManifestVariants(manifest);
@@ -629,7 +664,18 @@ export async function probeHlsSource(source, options = {}) {
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith("#"));
 
-    if (lines.length === 0) return { ...source, verificado: false, streamClass };
+    if (lines.length === 0) {
+      return {
+        ...source,
+        verificado: false,
+        streamClass,
+        probeError: {
+          code: 404,
+          host: targetHost,
+          reason: `Manifiesto vacío en ${targetHost || "origen"}`,
+        },
+      };
+    }
 
     const isApiHls = (u) => u.startsWith("/api/hls") || /^https?:\/\/[^/]+\/api\/hls\b/i.test(u);
     const isApiProxy = (u) =>
@@ -641,6 +687,7 @@ export async function probeHlsSource(source, options = {}) {
       if (varResp.status === 403) {
         const blocked = await inspectProxyForbidden(varResp, firstUri, "hls");
         if (blocked?.rejectedHost) onRejectedHost?.(blocked);
+        const errHost = blocked?.rejectedHost || targetHost;
         return {
           ...source,
           calidad: realQuality,
@@ -649,6 +696,7 @@ export async function probeHlsSource(source, options = {}) {
           streamClass,
           rejectedHost: blocked?.rejectedHost || "",
           verificado: false,
+          probeError: { code: 403, host: errHost, reason: `HTTP 403 en ${errHost || "variante"}` },
         };
       }
       if (!varResp.ok) {
@@ -659,6 +707,11 @@ export async function probeHlsSource(source, options = {}) {
           resolucionExacta,
           streamClass,
           verificado: false,
+          probeError: {
+            code: varResp.status,
+            host: targetHost,
+            reason: `HTTP ${varResp.status} en ${targetHost || "variante"}`,
+          },
         };
       }
       const varText = await varResp.text();
@@ -669,6 +722,11 @@ export async function probeHlsSource(source, options = {}) {
           maxHeight,
           resolucionExacta,
           verificado: false,
+          probeError: {
+            code: 502,
+            host: targetHost,
+            reason: `Variante inválida (sin #EXTM3U) en ${targetHost || "origen"}`,
+          },
         };
       }
       const segLine = varText
@@ -688,15 +746,32 @@ export async function probeHlsSource(source, options = {}) {
             maxHeight,
             resolucionExacta,
             verificado: segResp.ok,
+            ...(segResp.ok
+              ? {}
+              : {
+                  probeError: {
+                    code: segResp.status,
+                    host: targetHost,
+                    reason: `HTTP ${segResp.status} en segmento (${targetHost || "CDN"})`,
+                  },
+                }),
           };
-        } catch {
+        } catch (segErr) {
           clearTimeout(timer);
+          const isTimeout = segErr?.name === "AbortError";
           return {
             ...source,
             calidad: realQuality,
             maxHeight,
             resolucionExacta,
             verificado: false,
+            probeError: {
+              code: isTimeout ? "TIMEOUT" : "CORS/RED",
+              host: targetHost,
+              reason: isTimeout
+                ? `Timeout en segmento (${targetHost || "CDN"})`
+                : `CORS o error de red en segmento (${targetHost || "CDN"})`,
+            },
           };
         }
       }
@@ -722,15 +797,32 @@ export async function probeHlsSource(source, options = {}) {
           maxHeight,
           resolucionExacta,
           verificado: segResp.ok,
+          ...(segResp.ok
+            ? {}
+            : {
+                probeError: {
+                  code: segResp.status,
+                  host: targetHost,
+                  reason: `HTTP ${segResp.status} en segmento (${targetHost || "CDN"})`,
+                },
+              }),
         };
-      } catch {
+      } catch (segErr) {
         clearTimeout(timer);
+        const isTimeout = segErr?.name === "AbortError";
         return {
           ...source,
           calidad: realQuality,
           maxHeight,
           resolucionExacta,
           verificado: false,
+          probeError: {
+            code: isTimeout ? "TIMEOUT" : "CORS/RED",
+            host: targetHost,
+            reason: isTimeout
+              ? `Timeout en segmento (${targetHost || "CDN"})`
+              : `CORS o error de red en segmento (${targetHost || "CDN"})`,
+          },
         };
       }
     }
@@ -743,8 +835,19 @@ export async function probeHlsSource(source, options = {}) {
       streamClass,
       verificado: true,
     };
-  } catch {
-    return { ...source, verificado: false };
+  } catch (err) {
+    const isTimeout = err?.name === "AbortError";
+    return {
+      ...source,
+      verificado: false,
+      probeError: {
+        code: isTimeout ? "TIMEOUT" : "CORS/RED",
+        host: targetHost,
+        reason: isTimeout
+          ? `Timeout al conectar con ${targetHost || "origen"}`
+          : `Error CORS o de red hacia ${targetHost || "origen"}`,
+      },
+    };
   }
 }
 
