@@ -241,6 +241,12 @@ const ALLOWED_HOSTS = [
   "wedd48c.top",
   "51.com.kw",
   "player.mangomolo.com",
+  "streamxhd1.com",
+  "streamxhd.com",
+  "futvivosk.com",
+  "adabmedia.com",
+  "ranapkz.site",
+  "192.142.25.161",
 ];
 
 /**

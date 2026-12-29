@@ -14,44 +14,21 @@ const BEIN_META = {
 };
 
 const BEIN_ARABIC_CHANNELS = [
-  { num: 1, daddyId: "91", altSplayer: ["27day.publicvm.com", "suuiiiii.publicvm.com", "san.publicvm.com"] },
-  { num: 2, daddyId: "92", altSplayer: ["27day.publicvm.com", "suuiiiii.publicvm.com", "san.publicvm.com"] },
-  { num: 3, daddyId: "93", altSplayer: ["27day.publicvm.com", "suuiiiii.publicvm.com", "san.publicvm.com"] },
-  { num: 4, daddyId: "94", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 5, daddyId: "95", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 6, daddyId: "96", altSplayer: ["suuiiiii.publicvm.com", "xiteme3311.publicvm.com", "san.publicvm.com"] },
-  { num: 7, daddyId: "97", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 8, daddyId: "98", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
-  { num: 9, daddyId: "99", altSplayer: ["suuiiiii.publicvm.com", "san.publicvm.com", "xiteme3311.publicvm.com"] },
-].map(({ num, daddyId, altSplayer }) => ({
-  id: `tv-bein-hd${num}-ar`,
-  nombre: `beIN Sports HD ${num} (Árabe)`,
-  idioma: "AR",
-  categoria: "beIN Sports Arabia",
-  calidad: "1080p",
-  tipo: "bein-tunnel",
-  num,
-  slug: `bein-sports-hd-${num}`,
-  daddyId,
-  splayerFallbacks: altSplayer.map((h) => `https://${h}/splayer/Live${num}.php`),
-}));
-
-const BEIN_XTRA_ARABIC_CHANNELS = [
   {
-    id: "tv-bein-xtra1-ar",
-    nombre: "beIN SPORTS XTRA 1 (Árabe)",
+    id: "tv-bein-hd1-ar",
+    nombre: "beIN Sports HD 1 (Árabe)",
     idioma: "AR",
     categoria: "beIN Sports Arabia",
     calidad: "1080p",
-    tipo: "bein-tunnel",
-    slug: "bein-sports-xtra-1",
-    daddyId: "100",
-    splayerFallbacks: [
-      "https://suuiiiii.publicvm.com/splayer/Live10.php",
-      "https://san.publicvm.com/splayer/Live10.php",
-    ],
+    tipo: "hls",
+    forceFullProxy: true,
+    referer: "https://32.shootinggames1.com/",
+    m3u8Url: "https://cp11.adabmedia.com/hls2/bein1.m3u8",
+    daddyId: "91",
   },
 ];
+
+const BEIN_XTRA_ARABIC_CHANNELS = [];
 
 const MOROCCO_HOME_CHANNELS = [
   {
@@ -209,6 +186,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Champions League en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["mligacampeones"],
     tvf90Slugs: ["mcampeones"],
     daddyId: "435",
   },
@@ -219,6 +197,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "LaLiga EA Sports en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["mlaliga"],
     tvf90Slugs: ["mlaliga"],
     daddyId: "84",
   },
@@ -229,9 +208,9 @@ export const TV_CHANNELS_24_7 = [
     categoria: "LaLiga EA Sports en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["daznlaliga"],
     tvf90Slugs: ["daznlaliga"],
     daddyId: "538",
-    footunderUrl: "https://footunder.online/tvtodo/dazn-laliga.php",
   },
   {
     id: "tv-dazn-1-es",
@@ -242,58 +221,6 @@ export const TV_CHANNELS_24_7 = [
     tipo: "es-multi",
     tvf90Slugs: ["dazn1"],
     daddyId: "445",
-    footunderUrl: "https://footunder.online/tvtodo/dazn1.php",
-  },
-  {
-    id: "tv-dazn-2-es",
-    nombre: "DAZN 2 España FHD",
-    idioma: "ES",
-    categoria: "Fútbol LaLiga y Europa",
-    calidad: "1080p",
-    tipo: "es-multi",
-    tvf90Slugs: ["dazn2"],
-    daddyId: "446",
-    footunderUrl: "https://footunder.online/tvtodo/dazn2.php",
-  },
-  {
-    id: "tv-dazn-3-es",
-    nombre: "DAZN 3 España FHD",
-    idioma: "ES",
-    categoria: "Fútbol y Deportes España",
-    calidad: "1080p",
-    tipo: "es-multi",
-    tvf90Slugs: ["dazn3"],
-    daddyId: "447",
-  },
-  {
-    id: "tv-dazn-4-es",
-    nombre: "DAZN 4 España FHD",
-    idioma: "ES",
-    categoria: "Fútbol y Deportes España",
-    calidad: "1080p",
-    tipo: "es-multi",
-    tvf90Slugs: ["dazn4"],
-    daddyId: "448",
-  },
-  {
-    id: "tv-vamos-es",
-    nombre: "#Vamos Movistar FHD",
-    idioma: "ES",
-    categoria: "LaLiga y Programas Fútbol",
-    calidad: "1080p",
-    tipo: "es-multi",
-    tvf90Slugs: ["vamos"],
-    daddyId: "521",
-  },
-  {
-    id: "tv-gol-play-es",
-    nombre: "GOL PLAY España",
-    idioma: "ES",
-    categoria: "LaLiga en Abierto",
-    calidad: "1080p",
-    tipo: "es-multi",
-    tvf90Slugs: ["golplay", "gol"],
-    daddyId: "530",
   },
   {
     id: "tv-laliga-hypermotion-es",
@@ -302,6 +229,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "LaLiga Segunda División",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["laligahypermotion"],
     tvf90Slugs: ["laligahypermotion"],
     daddyId: "539",
   },
@@ -312,6 +240,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "LaLiga y Fútbol Internacional",
     calidad: "1080p",
     tipo: "es-multi",
+    tvf90Slugs: ["beinsportes"],
     daddyId: "372",
   },
   {
@@ -321,6 +250,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "LaLiga y Copa del Rey en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["dsports"],
     tvf90Slugs: ["dsports"],
     daddyId: "619",
   },
@@ -331,6 +261,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "LaLiga y Copas en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["dsports2"],
     tvf90Slugs: ["dsports2"],
     daddyId: "620",
   },
@@ -341,6 +272,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol Europeo en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["dsportsplus"],
     tvf90Slugs: ["dsportsplus"],
     daddyId: "621",
   },
@@ -351,6 +283,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "LaLiga y Fútbol en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["espndeportes"],
     daddyId: "375",
   },
   {
@@ -360,9 +293,9 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Champions League y LaLiga en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["espn"],
     tvf90Slugs: ["espn"],
     daddyId: "149",
-    footunderUrl: "https://footunder.online/tvtodo/espn.php",
   },
   {
     id: "tv-espn-2-es",
@@ -371,6 +304,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Champions League y Fútbol en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["espn2"],
     tvf90Slugs: ["espn2"],
     daddyId: "150",
   },
@@ -381,6 +315,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Champions League y Ligas en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["espn3"],
     tvf90Slugs: ["espn3"],
     daddyId: "798",
   },
@@ -391,6 +326,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["espnpremium"],
     tvf90Slugs: ["espnpremium"],
     daddyId: "387",
   },
@@ -401,6 +337,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Champions League en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["tntsports"],
     tvf90Slugs: ["tntsports"],
     daddyId: "388",
   },
@@ -411,6 +348,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Champions League en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["fox1ar"],
     tvf90Slugs: ["foxsports"],
     daddyId: "787",
   },
@@ -421,6 +359,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol Europeo en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["fox2ar"],
     tvf90Slugs: ["foxsports2"],
     daddyId: "788",
   },
@@ -431,6 +370,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fórmula 1 y Motor en Español",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["daznf1"],
     tvf90Slugs: ["daznf1"],
     daddyId: "537",
   },
@@ -441,6 +381,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol, Tenis y Polideportivo",
     calidad: "720p",
     tipo: "hls",
+    directPlay: true,
     m3u8Url: "https://rtvelivestream.rtve.es/rtvesec/tdp/tdp_main.m3u8",
     daddyId: "529",
   },
@@ -451,6 +392,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol y Polideportivo",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["tycsports"],
     tvf90Slugs: ["tycsports"],
     daddyId: "746",
     backupM3u8Urls: [
@@ -482,14 +424,9 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol, Motor y NFL",
     calidad: "1080p",
     tipo: "es-multi",
+    streamxSlugs: ["fox_deportes_usa"],
     tvf90Slugs: ["foxdeportes"],
     daddyId: "643",
-    backupM3u8Urls: [
-      {
-        url: "https://live-manifest.production-public.tubi.io/live/d906efca-1302-4e29-b0d9-9a1d7a305d69/playlist.m3u8",
-        label: "Fox Deportes (Tubi)",
-      },
-    ],
   },
   {
     id: "tv-fifa-plus-es",
@@ -537,6 +474,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol, Baloncesto y Ciclismo",
     calidad: "1080p",
     tipo: "hls",
+    directPlay: true,
     m3u8Url:
       "https://directes-tv-int.3catdirectes.cat/live-content/esport3-hls/master.m3u8",
   },
@@ -551,62 +489,6 @@ export const TV_CHANNELS_24_7 = [
   },
   ...BEIN_ARABIC_CHANNELS,
   ...BEIN_XTRA_ARABIC_CHANNELS,
-  {
-    id: "tv-bein-qatar-ar",
-    nombre: "beIN Sports HD Qatar",
-    idioma: "AR",
-    categoria: "beIN Sports Arabia",
-    calidad: "1080p",
-    tipo: "bein-tunnel",
-    slug: "bein-sports-hd",
-    daddyId: "578",
-  },
-  {
-    id: "tv-bein-max-ar",
-    nombre: "beIN SPORTS MAX Arabia",
-    idioma: "AR",
-    categoria: "beIN Sports Arabia",
-    calidad: "1080p",
-    tipo: "bein-tunnel",
-    slug: "bein-sports-max",
-    daddyId: "597",
-  },
-  {
-    id: "tv-alkass-1-ar",
-    nombre: "Alkass One FHD",
-    idioma: "AR",
-    categoria: "Fútbol Árabe y Copas",
-    calidad: "1080p",
-    tipo: "es-multi",
-    daddyId: "781",
-  },
-  {
-    id: "tv-alkass-2-ar",
-    nombre: "Alkass Two FHD",
-    idioma: "AR",
-    categoria: "Fútbol Árabe y Copas",
-    calidad: "1080p",
-    tipo: "es-multi",
-    daddyId: "782",
-  },
-  {
-    id: "tv-alkass-3-ar",
-    nombre: "Alkass Three FHD",
-    idioma: "AR",
-    categoria: "Fútbol Árabe y Copas",
-    calidad: "1080p",
-    tipo: "es-multi",
-    daddyId: "783",
-  },
-  {
-    id: "tv-alkass-4-ar",
-    nombre: "Alkass Four FHD",
-    idioma: "AR",
-    categoria: "Fútbol Árabe y Copas",
-    calidad: "1080p",
-    tipo: "es-multi",
-    daddyId: "784",
-  },
   {
     id: "tv-jordan-sport-ar",
     nombre: "Jordan Sport FHD",
@@ -696,24 +578,14 @@ export const TV_CHANNELS_24_7 = [
     m3u8Url: "https://rmtv.akamaized.net/hls/live/2043154/rmtv-en-web/master.m3u8",
   },
   {
-    id: "tv-bein-1-en",
-    nombre: "beIN Sports English 1 FHD",
-    idioma: "EN",
-    categoria: "Football, Champions & Sports",
-    calidad: "1080p",
-    tipo: "bein-tunnel",
-    slug: "bein-sports-english-1",
-    daddyId: "61",
-    extraDaddyIds: ["425"],
-  },
-  {
     id: "tv-bein-2-en",
     nombre: "beIN Sports English 2 FHD",
     idioma: "EN",
     categoria: "Football, Champions & Sports",
     calidad: "1080p",
-    tipo: "bein-tunnel",
-    slug: "bein-sports-english-2",
+    tipo: "hls",
+    forceFullProxy: true,
+    m3u8Url: "https://ranapkz.site/RANAPKX73/MAXCDN9/play.php?id=1313540",
     daddyId: "90",
   },
   {
@@ -967,6 +839,114 @@ async function resolveDaddyBackupSources(daddyId, label, idioma, options = {}) {
   addSrc(thedaddyStreamUrl, watchUrl, `Respaldo ${2 + suffixOffset}`);
   addSrc(watchUrl, "https://thedaddy.pk/", `Respaldo ${3 + suffixOffset}`);
   return results;
+}
+
+function decodeStreamxPlaybackUrl(html) {
+  if (!html || typeof html !== "string") return "";
+  const idx = html.indexOf("var playbackURL");
+  if (idx < 0) return "";
+  const chunk = html.slice(idx, idx + 16000);
+  const arrMatch = chunk.match(
+    /(\w+)\s*=\s*(\[\[\d+\s*,\s*"[^"]+"\](?:\s*,\s*\[\d+\s*,\s*"[^"]+"\])*\]);/
+  );
+  if (!arrMatch) return "";
+  let arr;
+  try {
+    arr = JSON.parse(arrMatch[2]);
+  } catch {
+    return "";
+  }
+  const arrEnd = chunk.indexOf(arrMatch[0]) + arrMatch[0].length;
+  const afterArr = chunk.slice(arrEnd, arrEnd + 800);
+  const keyExprMatch = afterArr.match(/var\s+k\s*=\s*(\w+)\(\)\s*\+\s*(\w+)\(\);/);
+  if (!keyExprMatch) return "";
+  const fn1Match = afterArr.match(
+    new RegExp(`function\\s+${keyExprMatch[1]}\\(\\)\\s*\\{\\s*return\\s+(\\d+)\\s*;\\s*\\}`)
+  );
+  const fn2Match = afterArr.match(
+    new RegExp(`function\\s+${keyExprMatch[2]}\\(\\)\\s*\\{\\s*return\\s+(\\d+)\\s*;\\s*\\}`)
+  );
+  if (!fn1Match || !fn2Match) return "";
+  const k = parseInt(fn1Match[1], 10) + parseInt(fn2Match[1], 10);
+  arr.sort((a, b) => a[0] - b[0]);
+  let decoded = "";
+  for (const entry of arr) {
+    if (!Array.isArray(entry) || typeof entry[1] !== "string") continue;
+    try {
+      const digits = atob(entry[1]).replace(/\D/g, "");
+      if (!digits) continue;
+      decoded += String.fromCharCode(parseInt(digits, 10) - k);
+    } catch {
+      return "";
+    }
+  }
+  return /^https?:\/\/.+\.m3u8/i.test(decoded) ? decoded : "";
+}
+
+async function resolveStreamxStreamSources(slugs = [], label, idioma, options = {}) {
+  if (!Array.isArray(slugs) || slugs.length === 0 || options.signal?.aborted) return [];
+  const hosts = ["https://streamxhd1.com", "https://streamxhd.com"];
+  const candidates = [];
+
+  for (const slug of slugs.slice(0, 2)) {
+    for (const host of hosts) {
+      candidates.push({
+        host,
+        pageUrl: `${host}/live1.php?stream=${encodeURIComponent(slug)}`,
+      });
+    }
+  }
+
+  const fetched = await Promise.allSettled(
+    candidates.map(async ({ host, pageUrl }) => {
+      const html = await fetchProxyText(pageUrl, `${host}/canales/`, options);
+      const decodedUrl = decodeStreamxPlaybackUrl(html);
+      if (!decodedUrl) return null;
+      return {
+        proveedorId: "streamxhd",
+        proveedor: "Fútbol HD · HTML5 Directo",
+        canal: label,
+        tipo: "hls",
+        url: `${buildHlsUrl(decodedUrl, `${host}/`)}&full=1`,
+        rawUrl: decodedUrl,
+        referer: `${host}/`,
+        forceFullProxy: true,
+        calidad: "1080p",
+        idioma,
+        exacto: true,
+      };
+    })
+  );
+
+  const uniqueCandidates = [];
+  const seen = new Set();
+  for (const res of fetched) {
+    if (res.status !== "fulfilled" || !res.value) continue;
+    if (!seen.has(res.value.rawUrl)) {
+      seen.add(res.value.rawUrl);
+      uniqueCandidates.push(res.value);
+    }
+  }
+
+  if (uniqueCandidates.length === 0) return [];
+
+  const probed = await Promise.allSettled(
+    uniqueCandidates.slice(0, 2).map((src) => probeHlsSource(src, options))
+  );
+  const verified = [];
+  for (const p of probed) {
+    if (p.status === "fulfilled" && p.value?.verificado) {
+      verified.push({
+        ...p.value,
+        forceFullProxy: true,
+        proveedor: "Fútbol HD · HTML5 Directo",
+        canal: label,
+        idioma,
+        exacto: true,
+      });
+    }
+  }
+  return verified;
 }
 
 async function resolveTvf90StreamSources(slugs = [], label, idioma, options = {}) {
@@ -1253,6 +1233,13 @@ async function resolveSpanishMulti(canal, options = {}) {
         )
       : Promise.resolve(null);
 
+  const streamxPromise = resolveStreamxStreamSources(
+    canal.streamxSlugs,
+    canal.nombre,
+    idioma,
+    options
+  );
+
   const tvf90Promise = resolveTvf90StreamSources(
     canal.tvf90Slugs,
     canal.nombre,
@@ -1267,8 +1254,9 @@ async function resolveSpanishMulti(canal, options = {}) {
     options
   );
 
-  const [omxxRes, tvf90Res, daddyRes] = await Promise.allSettled([
+  const [omxxRes, streamxRes, tvf90Res, daddyRes] = await Promise.allSettled([
     omxxPromise,
+    streamxPromise,
     tvf90Promise,
     daddyPromise,
   ]);
@@ -1278,6 +1266,12 @@ async function resolveSpanishMulti(canal, options = {}) {
       ...omxxRes.value,
       forceFullProxy: true,
     });
+  }
+
+  if (streamxRes?.status === "fulfilled" && Array.isArray(streamxRes.value)) {
+    for (const s of streamxRes.value) {
+      pushUnique(hlsSources, s);
+    }
   }
 
   if (tvf90Res?.status === "fulfilled" && Array.isArray(tvf90Res.value)) {
@@ -1472,6 +1466,9 @@ export function getChannelDefaultRefUrl(canal) {
     return `https://snrt.player.easybroadcast.io/events/${canal.easyBroadcastId}`;
   }
   if (canal.slug) return `https://29.pinkshooters.com/${canal.slug}`;
+  if (Array.isArray(canal.streamxSlugs) && canal.streamxSlugs.length > 0) {
+    return `https://streamxhd1.com/live1.php?stream=${canal.streamxSlugs[0]}`;
+  }
   if (Array.isArray(canal.tvf90Slugs) && canal.tvf90Slugs.length > 0) {
     return `https://tvf90.com/5.php?stream=${canal.tvf90Slugs[0]}`;
   }
