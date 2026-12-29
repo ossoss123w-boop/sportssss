@@ -165,7 +165,7 @@ export default function AccountModal({
     for (const c of TV_CHANNELS_24_7) {
       const ov = channelOverrides?.[c.id];
       if (ov?.paused) paused += 1;
-      if (ov?.customUrl) custom += 1;
+      if (ov?.customUrl || ov?.playMode === "relay") custom += 1;
     }
     return {
       total: TV_CHANNELS_24_7.length,
@@ -180,7 +180,7 @@ export default function AccountModal({
     return TV_CHANNELS_24_7.filter((canal) => {
       const ov = channelOverrides?.[canal.id];
       if (channelFilter === "EDITED") {
-        if (!ov?.paused && !ov?.customUrl) return false;
+        if (!ov?.paused && !ov?.customUrl && ov?.playMode !== "relay") return false;
       } else if (channelFilter !== "ALL" && canal.idioma !== channelFilter) {
         return false;
       }
@@ -425,7 +425,7 @@ export default function AccountModal({
     e.preventDefault();
     const ov = channelOverrides?.[canal.id];
     const trimmed = editChannelUrl.trim();
-    if (!trimmed) {
+    if (!trimmed && editChannelMode !== "relay") {
       setChannelFeedback({
         type: "error",
         text: "Introduce un enlace válido o pulsa «Restaurar original».",
@@ -443,7 +443,10 @@ export default function AccountModal({
       setEditingChannelId("");
       setChannelFeedback({
         type: "ok",
-        text: `Enlace de ${canal.nombre} actualizado en directo.`,
+        text:
+          editChannelMode === "relay"
+            ? `Relay externo configurado para ${canal.nombre}.`
+            : `Enlace de ${canal.nombre} actualizado en directo.`,
       });
     } catch (err) {
       setChannelFeedback({ type: "error", text: formatChannelError(err) });
@@ -1259,7 +1262,7 @@ export default function AccountModal({
                         filteredAdminChannels.map((canal) => {
                           const ov = channelOverrides?.[canal.id];
                           const isPaused = Boolean(ov?.paused);
-                          const hasCustomUrl = Boolean(ov?.customUrl);
+                          const hasCustomUrl = Boolean(ov?.customUrl) || ov?.playMode === "relay";
                           const isEditing = editingChannelId === canal.id;
                           const isBusy = busyChannelId === canal.id;
                           const activeUrl = ov?.customUrl || getChannelDefaultRefUrl(canal);
@@ -1287,6 +1290,10 @@ export default function AccountModal({
                                     {isPaused ? (
                                       <span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-red-300">
                                         Pausado
+                                      </span>
+                                    ) : ov?.playMode === "relay" ? (
+                                      <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
+                                        Relay externo
                                       </span>
                                     ) : hasCustomUrl ? (
                                       <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
@@ -1356,15 +1363,21 @@ export default function AccountModal({
                                 >
                                   <div>
                                     <label className="mb-1 block text-[11px] font-semibold text-zinc-300">
-                                      Nuevo enlace del canal (https://... o http://...)
+                                      {editChannelMode === "relay"
+                                        ? "URL base del relay externo (ej. https://relay.tudominio.com)"
+                                        : "Nuevo enlace del canal (https://... o http://...)"}
                                     </label>
                                     <input
                                       type="url"
                                       data-focusable="true"
-                                      required
+                                      required={editChannelMode !== "relay"}
                                       value={editChannelUrl}
                                       onChange={(e) => setEditChannelUrl(e.target.value)}
-                                      placeholder="https://ejemplo.com/live/index.m3u8 o iframe web"
+                                      placeholder={
+                                        editChannelMode === "relay"
+                                          ? "https://relay.tudominio.com (vacío = usar VITE_RELAY_BASE)"
+                                          : "https://ejemplo.com/live/index.m3u8 o iframe web"
+                                      }
                                       className="h-10 w-full rounded-lg border border-white/15 bg-[#10151E] px-3 font-mono text-xs text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
                                     />
                                   </div>
@@ -1377,6 +1390,7 @@ export default function AccountModal({
                                       className="h-9 rounded-lg border border-white/15 bg-[#10151E] px-2.5 text-xs text-zinc-200 focus:border-amber-400 focus:outline-none"
                                     >
                                       <option value="auto">Modo automático (recomendado)</option>
+                                      <option value="relay">Relay externo (/c/id/master.m3u8)</option>
                                       <option value="hls-direct">HLS Directo (sin proxy)</option>
                                       <option value="hls-proxy">HLS vía Proxy (/api/hls)</option>
                                       <option value="iframe-direct">Iframe Directo (sin proxy)</option>

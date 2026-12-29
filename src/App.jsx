@@ -23,6 +23,7 @@ import {
   TV_CHANNELS_24_7,
   TV_CHANNELS_ZAPPING_ORDER,
   filterActiveChannels,
+  getRelayBaseUrl,
   resolverCanalTv24,
 } from "./services/tvChannels.js";
 import {
@@ -155,6 +156,9 @@ function buildChannelPseudoEvent(canal, override = null) {
     visitante: "",
     estado: "EN DIRECTO",
     esCanalTv: true,
+    experimental: Boolean(canal.experimental),
+    requiresRelay: Boolean(canal.requiresRelay),
+    daddyId: canal.daddyId || "",
     ...(override ? { channelOverride: override } : {}),
   };
 }
@@ -1652,27 +1656,39 @@ export default function App() {
             </div>
 
             <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {canalesTvFiltrados.map((canal) => (
-                <button
-                  key={canal.id}
-                  type="button"
-                  data-focusable="true"
-                  onClick={() => abrirCanalTv24(canal)}
-                  className="bm-channel-card group flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#10151E] p-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#141B27]"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-white group-hover:text-emerald-400">
-                      {canal.nombre}
-                    </p>
-                    <p className="mt-1 truncate text-xs text-zinc-400 tabular-nums">
-                      {canal.categoria} · {canal.calidad} · {canal.idioma}
-                    </p>
-                  </div>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#161D29] text-white transition-colors group-hover:border-white group-hover:bg-white group-hover:text-zinc-950">
-                    <Play className="h-4 w-4 fill-current" />
-                  </span>
-                </button>
-              ))}
+              {canalesTvFiltrados.map((canal) => {
+                const requiresRelayBadge = Boolean(
+                  canal.requiresRelay && !getRelayBaseUrl(channelOverrides?.[canal.id])
+                );
+                return (
+                  <button
+                    key={canal.id}
+                    type="button"
+                    data-focusable="true"
+                    onClick={() => abrirCanalTv24(canal)}
+                    className="bm-channel-card group flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#10151E] p-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#141B27]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-bold text-white group-hover:text-emerald-400">
+                          {canal.nombre}
+                        </p>
+                        {requiresRelayBadge && (
+                          <span className="shrink-0 rounded border border-amber-400/35 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">
+                            Requiere relay
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 truncate text-xs text-zinc-400 tabular-nums">
+                        {canal.categoria} · {canal.calidad} · {canal.idioma}
+                      </p>
+                    </div>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#161D29] text-white transition-colors group-hover:border-white group-hover:bg-white group-hover:text-zinc-950">
+                      <Play className="h-4 w-4 fill-current" />
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </section>

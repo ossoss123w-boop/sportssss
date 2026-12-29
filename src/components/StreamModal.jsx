@@ -23,8 +23,13 @@ import {
 } from "lucide-react";
 import { PROVEEDORES, buscarFuentesEvento, porDeporte } from "../providers/index.js";
 import { probeHlsSource } from "../providers/_extractor.js";
-import { TV_CHANNELS_24_7, resolverCanalTv24 } from "../services/tvChannels.js";
-import { getWorkerOrigin, isLowResourceDevice } from "../utils/network.js";
+import { TV_CHANNELS_24_7, getRelayBaseUrl, resolverCanalTv24 } from "../services/tvChannels.js";
+import {
+  fetchProviderRanking,
+  fetchWithTimeout,
+  getWorkerOrigin,
+  isLowResourceDevice,
+} from "../utils/network.js";
 import { detectTvUserAgent, updateModalHandlers } from "../utils/tv-nav.js";
 import {
   VideoQualitySvgDefs,
@@ -151,6 +156,9 @@ export default function StreamModal({
   const [upgrade1080Status, setUpgrade1080Status] = useState("idle");
   const [extra1080Sources, setExtra1080Sources] = useState([]);
   const [enhanceNotice, setEnhanceNotice] = useState("");
+  const [relayHealth, setRelayHealth] = useState({ status: "idle", detail: "" });
+  const [bypassRelayGate, setBypassRelayGate] = useState(false);
+  const [relayGateNonce, setRelayGateNonce] = useState(0);
 
   const playerContainerRef = useRef(null);
   const videoRef = useRef(null);
@@ -316,6 +324,9 @@ export default function StreamModal({
     setUpgrade1080Status("idle");
     setExtra1080Sources([]);
     setEnhanceNotice("");
+    setRelayHealth({ status: "idle", detail: "" });
+    setBypassRelayGate(false);
+    setRelayGateNonce(0);
     attempted1080KeysRef.current = new Set();
     if (enhanceNoticeTimerRef.current) {
       clearTimeout(enhanceNoticeTimerRef.current);
@@ -343,6 +354,86 @@ export default function StreamModal({
       liberarRecursosMedia();
     }
   }, [isFreeLocked, liberarRecursosMedia]);
+
+  const relayBaseConfig = useMemo(
+    () => getRelayBaseUrl(evento?.channelOverride),
+    [evento?.channelOverride]
+  );
+  const hasVerifiedHlsSource = useMemo(
+    () => fuentes.some((f) => f && f.tipo === "hls" && f.verificado),
+    [fuentes]
+  );
+  const isRelayGateCandidate = Boolean(
+    evento?.requiresRelay && !relayBaseConfig && !hasVerifiedHlsSource && !bypassRelayGate
+  );
+  const shouldBlockForRelayGate = Boolean(
+    isRelayGateCandidate && relayHealth.status !== "ready"
+  );
+
+  // Puerta de salud para canales requiresRelay sin relay configurado: evita montar players grises rotos
+  useEffect(() => {
+    if (!evento?.id || !isRelayGateCandidate || cargando || isFreeLocked) {
+      if (!isRelayGateCandidate) {
+        setRelayHealth({ status: "idle", detail: "" });
+      }
+      return undefined;
+    }
+
+    let cancelled = false;
+    const ctrl = new AbortController();
+    setRelayHealth({ status: "checking", detail: "" });
+
+    const verifyRelayOrDirectHealth = async () => {
+      const unverifiedHls = fuentes.filter((f) => f && f.tipo === "hls" && !f.verificado).slice(0, 2);
+      for (const cand of unverifiedHls) {
+        if (cancelled || ctrl.signal.aborted) return;
+        const probed = await probeHlsSource(cand, { signal: ctrl.signal, onRejectedHost }).catch(
+          () => null
+        );
+        if (!cancelled && probed?.verificado) {
+          setRelayHealth({ status: "ready", detail: "" });
+          return;
+        }
+      }
+
+      const [healthRes, rankingRes] = await Promise.allSettled([
+        fetchWithTimeout("/api/health", {}, 2500, ctrl.signal).then((r) =>
+          r.ok ? r.json() : null
+        ),
+        fetchProviderRanking(ctrl.signal),
+      ]);
+
+      if (cancelled || ctrl.signal.aborted) return;
+
+      const healthJson = healthRes.status === "fulfilled" ? healthRes.value : null;
+      const rankingJson = rankingRes.status === "fulfilled" ? rankingRes.value : null;
+      const daddyTarget = rankingJson?.targets?.daddylive;
+
+      let detail = "";
+      if (daddyliveStatusText(daddyTarget)) {
+        detail = daddyliveStatusText(daddyTarget);
+      } else if (healthJson && healthJson.ok) {
+        detail = "El respaldo directo depende de bloqueo de operadora / Turnstile en tu red.";
+      }
+
+      setRelayHealth({ status: "blocked", detail });
+    };
+
+    verifyRelayOrDirectHealth();
+
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [
+    cargando,
+    evento?.id,
+    fuentes,
+    isFreeLocked,
+    isRelayGateCandidate,
+    onRejectedHost,
+    relayGateNonce,
+  ]);
 
   const fuentesConUpgrade = useMemo(() => {
     if (extra1080Sources.length === 0) return fuentes;
@@ -737,7 +828,7 @@ export default function StreamModal({
     setNivelCalidad(-1);
     setResolucionEnVivo("");
 
-    if (!evento || !fuenteActiva || !esReproductorHtml5 || isFreeLocked) {
+    if (!evento || !fuenteActiva || !esReproductorHtml5 || isFreeLocked || shouldBlockForRelayGate) {
       return undefined;
     }
 
@@ -747,9 +838,18 @@ export default function StreamModal({
     let cancelado = false;
     let hasPlayedHere = false;
     let lastVideoTime = Number(video.currentTime || 0);
-    let lastProgressAt = Date.now();
+    let ultimoFrame = typeof performance !== "undefined" ? performance.now() : Date.now();
+    let waitingStartedAt = 0;
+    let lastBufferStallAt = 0;
+    let rvfcHandle = 0;
+    let networkRetryTimer = null;
     let softRecoveryTried = false;
     let softRecoveringMsg = false;
+
+    const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    const enSegundoPlano = () =>
+      typeof document !== "undefined" && document.visibilityState !== "visible";
+    const supportsRvfc = typeof video.requestVideoFrameCallback === "function";
 
     const initialWatchdogMs =
       fuenteActiva?.forceFullProxy || fuentesFiltradas.length <= 1
@@ -770,7 +870,9 @@ export default function StreamModal({
       everConfirmedRef.current = true;
       autoCycleCountRef.current = 0;
       lastVideoTime = Number(video.currentTime || 0);
-      lastProgressAt = Date.now();
+      ultimoFrame = nowMs();
+      waitingStartedAt = 0;
+      lastBufferStallAt = 0;
       softRecoveryTried = false;
       softRecoveringMsg = false;
       setReproduciendoConfirmado(true);
@@ -784,6 +886,25 @@ export default function StreamModal({
       if (video.paused) {
         setReproduciendo(false);
       }
+    };
+
+    const onWaitingSignal = () => {
+      if (!cancelado && !waitingStartedAt) {
+        waitingStartedAt = nowMs();
+      }
+    };
+
+    const onTimeUpdateSignal = () => {
+      if (cancelado) return;
+      waitingStartedAt = 0;
+      if (!supportsRvfc) {
+        ultimoFrame = nowMs();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      ultimoFrame = nowMs();
+      waitingStartedAt = 0;
     };
 
     const actualizarResolucionVideo = () => {
@@ -839,29 +960,57 @@ export default function StreamModal({
       }
     };
 
-    // Monitor anti-cortes continuo: detecta congelaciones en mitad de partido,
-    // intenta reenganchar al borde en directo y salta de respaldo si sigue bloqueado.
-    const antiCorteInterval = setInterval(() => {
-      if (cancelado || !hasPlayedHere) return;
-      if (!reproduciendoIntentRef.current || video.paused) {
-        lastProgressAt = Date.now();
-        lastVideoTime = Number(video.currentTime || 0);
-        return;
-      }
-      const curTime = Number(video.currentTime || 0);
-      if (curTime > lastVideoTime + 0.05) {
-        lastVideoTime = curTime;
-        lastProgressAt = Date.now();
+    if (supportsRvfc) {
+      const onVideoFrame = () => {
+        if (cancelado) return;
+        ultimoFrame = nowMs();
+        waitingStartedAt = 0;
         softRecoveryTried = false;
         if (softRecoveringMsg) {
           softRecoveringMsg = false;
           setAutoSkipAviso("");
         }
+        try {
+          rvfcHandle = video.requestVideoFrameCallback(onVideoFrame);
+        } catch {
+          rvfcHandle = 0;
+        }
+      };
+      try {
+        rvfcHandle = video.requestVideoFrameCallback(onVideoFrame);
+      } catch {
+        rvfcHandle = 0;
+      }
+    }
+
+    // Monitor anti-cortes con rVFC + guarda de segundo plano + señales waiting/stalled/bufferStalledError
+    const antiCorteInterval = setInterval(() => {
+      if (cancelado || !hasPlayedHere) return;
+      if (enSegundoPlano() || video.paused || !reproduciendoIntentRef.current) {
+        ultimoFrame = nowMs();
+        waitingStartedAt = 0;
         return;
       }
+      const currentTs = nowMs();
+      const curTime = Number(video.currentTime || 0);
+      if (curTime > lastVideoTime + 0.05) {
+        lastVideoTime = curTime;
+        if (!supportsRvfc) {
+          ultimoFrame = currentTs;
+          softRecoveryTried = false;
+          if (softRecoveringMsg) {
+            softRecoveringMsg = false;
+            setAutoSkipAviso("");
+          }
+        }
+      }
 
-      const frozenMs = Date.now() - lastProgressAt;
-      if (frozenMs >= 4500 && !softRecoveryTried) {
+      const frozenMs = currentTs - ultimoFrame;
+      const waitingMs = waitingStartedAt ? currentTs - waitingStartedAt : 0;
+      const hasStallSignal =
+        waitingMs >= 2000 || (lastBufferStallAt > 0 && currentTs - lastBufferStallAt < 5000);
+
+      if (frozenMs >= 3500 && !softRecoveryTried && (hasStallSignal || frozenMs >= 4500)) {
         softRecoveryTried = true;
         softRecoveringMsg = true;
         setAutoSkipAviso("Estabilizando señal en directo...");
@@ -896,10 +1045,47 @@ export default function StreamModal({
     video.addEventListener("playing", marcarReproduciendo);
     video.addEventListener("loadeddata", marcarReproduciendo);
     video.addEventListener("pause", marcarPausado);
+    video.addEventListener("waiting", onWaitingSignal);
+    video.addEventListener("stalled", onWaitingSignal);
+    video.addEventListener("timeupdate", onTimeUpdateSignal);
     video.addEventListener("canplay", intentarPlayAlTenerBuffer);
     video.addEventListener("loadedmetadata", actualizarResolucionVideo);
     video.addEventListener("resize", actualizarResolucionVideo);
     video.addEventListener("ended", alTerminarDirecto);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    const cleanupMediaListeners = () => {
+      cancelado = true;
+      clearInterval(antiCorteInterval);
+      if (networkRetryTimer) {
+        clearTimeout(networkRetryTimer);
+        networkRetryTimer = null;
+      }
+      if (rvfcHandle && typeof video.cancelVideoFrameCallback === "function") {
+        try {
+          video.cancelVideoFrameCallback(rvfcHandle);
+        } catch {
+          // ignorar
+        }
+        rvfcHandle = 0;
+      }
+      limpiarWatchdog();
+      video.removeEventListener("playing", marcarReproduciendo);
+      video.removeEventListener("loadeddata", marcarReproduciendo);
+      video.removeEventListener("pause", marcarPausado);
+      video.removeEventListener("waiting", onWaitingSignal);
+      video.removeEventListener("stalled", onWaitingSignal);
+      video.removeEventListener("timeupdate", onTimeUpdateSignal);
+      video.removeEventListener("canplay", intentarPlayAlTenerBuffer);
+      video.removeEventListener("loadedmetadata", actualizarResolucionVideo);
+      video.removeEventListener("resize", actualizarResolucionVideo);
+      video.removeEventListener("ended", alTerminarDirecto);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
 
     if (fuenteActiva.tipo === "html5") {
       activeHlsUrlRef.current = "";
@@ -912,16 +1098,7 @@ export default function StreamModal({
       };
       video.addEventListener("error", onError);
       return () => {
-        cancelado = true;
-        clearInterval(antiCorteInterval);
-        limpiarWatchdog();
-        video.removeEventListener("playing", marcarReproduciendo);
-        video.removeEventListener("loadeddata", marcarReproduciendo);
-        video.removeEventListener("pause", marcarPausado);
-        video.removeEventListener("canplay", intentarPlayAlTenerBuffer);
-        video.removeEventListener("loadedmetadata", actualizarResolucionVideo);
-        video.removeEventListener("resize", actualizarResolucionVideo);
-        video.removeEventListener("ended", alTerminarDirecto);
+        cleanupMediaListeners();
         video.removeEventListener("error", onError);
         video.pause();
         video.removeAttribute("src");
@@ -950,29 +1127,36 @@ export default function StreamModal({
           const lowMem = isLowResourceDevice();
           const hls = new Hls({
             enableWorker: !lowMem,
-            lowLatencyMode: true,
-            capLevelToPlayerSize: false,
-            startLevel: -1,
-            maxBufferLength: lowMem ? 20 : 34,
-            maxMaxBufferLength: lowMem ? 36 : 64,
+            lowLatencyMode: Boolean(fuenteActiva?.lowLatencyMode),
+            maxBufferLength: lowMem ? 20 : 30,
+            maxMaxBufferLength: lowMem ? 36 : 60,
+            maxBufferSize: 60 * 1000 * 1000,
             backBufferLength: lowMem ? 15 : 30,
+            liveSyncDurationCount: 3,
+            liveMaxLatencyDurationCount: 10,
+            manifestLoadingTimeOut: 8000,
+            manifestLoadingMaxRetry: 4,
+            manifestLoadingRetryDelay: 500,
+            levelLoadingTimeOut: 8000,
+            levelLoadingMaxRetry: 4,
+            levelLoadingRetryDelay: 500,
+            fragLoadingTimeOut: 9000,
+            fragLoadingMaxRetry: 6,
+            fragLoadingRetryDelay: 500,
+            fragLoadingMaxRetryTimeout: 8000,
+            abrEwmaDefaultEstimate: 1_500_000,
+            capLevelToPlayerSize: true,
+            startLevel: -1,
             maxBufferHole: 0.8,
             nudgeOffset: 0.25,
             nudgeMaxRetry: 5,
-            manifestLoadingTimeOut: 8000,
-            manifestLoadingMaxRetry: 3,
-            manifestLoadingRetryDelay: 600,
-            levelLoadingTimeOut: 8000,
-            levelLoadingMaxRetry: 3,
-            levelLoadingRetryDelay: 600,
-            fragLoadingTimeOut: 9000,
-            fragLoadingMaxRetry: 4,
-            fragLoadingRetryDelay: 600,
           });
           hlsRef.current = hls;
 
+          const NETWORK_BACKOFF_MS = [500, 1000, 2000];
           let recoveredMedia = false;
-          let networkRecoveries = 0;
+          let networkRetryStep = 0;
+          let recentFatalTimes = [];
 
           hls.loadSource(streamUrl);
           hls.attachMedia(video);
@@ -1008,27 +1192,19 @@ export default function StreamModal({
                   .sort((a, b) => b.height - a.height || b.bitrate - a.bitrate)
               : [];
             setNivelesCalidad(parsedLevels);
+            setNivelCalidad(-1);
             if (parsedLevels.length > 0) {
               const topLevel = parsedLevels[0];
-              if (parsedLevels.length > 1) {
-                hls.startLevel = topLevel.index;
-                hls.currentLevel = topLevel.index;
-                hls.nextLevel = topLevel.index;
-                setNivelCalidad(topLevel.index);
-              } else {
-                setNivelCalidad(-1);
-              }
               if (topLevel.width > 0 && topLevel.height > 0) {
                 setResolucionEnVivo(`${topLevel.width}x${topLevel.height}`);
               }
-            } else {
-              setNivelCalidad(-1);
             }
             intentarPlayDirecto();
           });
 
           hls.on(Hls.Events.FRAG_BUFFERED, () => {
-            networkRecoveries = 0;
+            networkRetryStep = 0;
+            lastBufferStallAt = 0;
             intentarPlayAlTenerBuffer();
           });
 
@@ -1041,7 +1217,13 @@ export default function StreamModal({
           });
 
           hls.on(Hls.Events.ERROR, (_, data) => {
-            if (cancelado || !data.fatal) return;
+            if (cancelado) return;
+
+            if (data?.details === Hls.ErrorDetails?.BUFFER_STALLED_ERROR) {
+              lastBufferStallAt = nowMs();
+            }
+
+            if (!data.fatal) return;
 
             // Mostrar rejectedHost si el Worker rechazó un CDN secundario con 403
             if (data?.response?.code === 403) {
@@ -1069,18 +1251,55 @@ export default function StreamModal({
               }
             }
 
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hasPlayedHere && networkRecoveries < 2) {
-              networkRecoveries += 1;
-              setAutoSkipAviso("Reconexión automática en directo...");
-              hls.startLoad(-1);
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              const isBufferAppendError =
+                data?.details === Hls.ErrorDetails?.BUFFER_APPEND_ERROR;
+              if (!recoveredMedia) {
+                recoveredMedia = true;
+                hls.recoverMediaError();
+                if (!isBufferAppendError) return;
+              }
+              hls.destroy();
+              hlsRef.current = null;
+              saltarASiguienteServidor(
+                isBufferAppendError
+                  ? "Error de buffer multimedia"
+                  : "Señal HLS dañada o incompatible"
+              );
               return;
             }
 
-            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
-              recoveredMedia = true;
-              hls.recoverMediaError();
-              return;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              const ts = Date.now();
+              recentFatalTimes = recentFatalTimes.filter((t) => ts - t < 10000);
+              recentFatalTimes.push(ts);
+
+              if (networkRetryStep < NETWORK_BACKOFF_MS.length) {
+                const delay = NETWORK_BACKOFF_MS[networkRetryStep];
+                networkRetryStep += 1;
+                setAutoSkipAviso("Reconexión automática en directo...");
+                if (networkRetryTimer) clearTimeout(networkRetryTimer);
+                networkRetryTimer = setTimeout(() => {
+                  networkRetryTimer = null;
+                  if (!cancelado && hlsRef.current === hls) {
+                    try {
+                      hls.startLoad(-1);
+                    } catch {
+                      // ignorar
+                    }
+                  }
+                }, delay);
+                return;
+              }
+
+              if (recentFatalTimes.length >= 2) {
+                hls.destroy();
+                hlsRef.current = null;
+                saltarASiguienteServidor("Señal HLS bloqueada o caída");
+                return;
+              }
             }
+
             hls.destroy();
             hlsRef.current = null;
             saltarASiguienteServidor("Señal HLS bloqueada o caída");
@@ -1111,16 +1330,7 @@ export default function StreamModal({
       });
 
     return () => {
-      cancelado = true;
-      clearInterval(antiCorteInterval);
-      limpiarWatchdog();
-      video.removeEventListener("playing", marcarReproduciendo);
-      video.removeEventListener("loadeddata", marcarReproduciendo);
-      video.removeEventListener("pause", marcarPausado);
-      video.removeEventListener("canplay", intentarPlayAlTenerBuffer);
-      video.removeEventListener("loadedmetadata", actualizarResolucionVideo);
-      video.removeEventListener("resize", actualizarResolucionVideo);
-      video.removeEventListener("ended", alTerminarDirecto);
+      cleanupMediaListeners();
       if (hlsRef.current) {
         try {
           hlsRef.current.destroy();
@@ -1144,6 +1354,7 @@ export default function StreamModal({
     onRejectedHost,
     saltarASiguienteServidor,
     isFreeLocked,
+    shouldBlockForRelayGate,
   ]);
 
   // Activar proxy de segmentos solo cuando es necesario (orígenes HTTP o sin CORS), si no modo económico
@@ -1185,7 +1396,7 @@ export default function StreamModal({
     setIframeAviso("");
     setProxyBlockedHost(null);
 
-    if (!evento?.id || !fuenteUrlKey || esReproductorHtml5 || isFreeLocked) {
+    if (!evento?.id || !fuenteUrlKey || esReproductorHtml5 || isFreeLocked || shouldBlockForRelayGate) {
       return undefined;
     }
 
@@ -1294,6 +1505,7 @@ export default function StreamModal({
     limpiarIframeTimer,
     onRejectedHost,
     isFreeLocked,
+    shouldBlockForRelayGate,
   ]);
 
   const toggleFullscreen = useCallback(() => {
@@ -1896,6 +2108,66 @@ export default function StreamModal({
                   </p>
                 </div>
               </div>
+            ) : shouldBlockForRelayGate ? (
+              relayHealth.status === "checking" || relayHealth.status === "idle" ? (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
+                  <Loader2 className="h-8 w-8 animate-spin text-amber-400" />
+                  <div>
+                    <p className="text-sm font-semibold text-white">
+                      Comprobando disponibilidad de {tituloEvento}
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      Verificando si existe flujo HLS directo antes de abrir el reproductor...
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className={`relative z-10 flex h-full w-full flex-col items-center justify-center gap-3.5 bg-[#090D14] px-6 text-center ${
+                    zappingMode ? "pb-24" : ""
+                  }`}
+                >
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-400/10 text-amber-300">
+                    <AlertCircle className="h-6 w-6" />
+                  </div>
+                  <div className="max-w-lg space-y-1.5">
+                    <h3 className="font-display text-base font-bold text-white sm:text-lg">
+                      Este canal requiere relay externo
+                    </h3>
+                    <p className="text-xs leading-relaxed text-zinc-300 sm:text-sm">
+                      El origen directo está bloqueado por operadora o protegido con Turnstile / IP
+                      fija. Configura <code className="rounded bg-white/10 px-1.5 py-0.5 text-amber-300">VITE_RELAY_BASE</code> o pega tu URL propia en Cuenta → Propietario → Canales, o prueba con DNS 1.1.1.1 / VPN en España.
+                    </p>
+                    {relayHealth.detail && (
+                      <p className="text-[11px] text-zinc-400">{relayHealth.detail}</p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      data-focusable="true"
+                      onClick={() => {
+                        setRelayGateNonce((n) => n + 1);
+                        onRetry?.(evento);
+                      }}
+                      className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Reintentar
+                    </button>
+                    {fuentes.length > 0 && (
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={() => setBypassRelayGate(true)}
+                        className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-white/35 hover:bg-[#1C2434]"
+                      >
+                        Probar respaldo web
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
             ) : fuenteActiva ? (
               esReproductorHtml5 ? (
                 <>
@@ -2255,7 +2527,7 @@ export default function StreamModal({
           </div>
 
           {/* HTML5 Player Controls & Active Server Bar (oculto en zapping fullscreen) */}
-          {!zappingMode && fuenteActiva && (
+          {!zappingMode && fuenteActiva && !shouldBlockForRelayGate && (
             <div className="mt-3 space-y-3 border-b border-white/8 pb-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
@@ -2661,4 +2933,17 @@ export default function StreamModal({
       </div>
     </div>
   );
+}
+function daddyliveStatusText(target) {
+  if (!target || typeof target !== "object") return "";
+  if (target.status === "blocked") {
+    return "Estado del origen: protegido por antibot / Turnstile (403/503 en Edge).";
+  }
+  if (target.status === "fail") {
+    return "Estado del origen: sin respuesta directa desde Edge.";
+  }
+  if (target.status === "ok" && target.avgTtfbMs > 0) {
+    return `Estado del origen: alcanzable (${target.avgTtfbMs} ms) — el flujo requiere relay con sesión/IP fija.`;
+  }
+  return "";
 }

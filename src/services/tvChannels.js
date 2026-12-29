@@ -26,6 +26,20 @@ const BEIN_ARABIC_CHANNELS = [
     m3u8Url: "https://cp11.adabmedia.com/hls2/bein1.m3u8",
     daddyId: "91",
   },
+  ...Array.from({ length: 8 }, (_, idx) => {
+    const num = idx + 2;
+    return {
+      id: `tv-bein-hd${num}-ar`,
+      nombre: `beIN Sports HD ${num} (Árabe)`,
+      idioma: "AR",
+      categoria: "beIN Sports Arabia",
+      calidad: "1080p",
+      tipo: "bein-tunnel",
+      experimental: true,
+      requiresRelay: true,
+      daddyId: String(90 + num),
+    };
+  }),
 ];
 
 const BEIN_XTRA_ARABIC_CHANNELS = [];
@@ -1494,10 +1508,67 @@ export function filterActiveChannels(channels = [], overridesMap = {}) {
   return applyChannelOverridesToList(channels, overridesMap).filter((c) => !c.paused);
 }
 
+export function getGlobalRelayBaseUrl() {
+  const raw =
+    typeof import.meta !== "undefined" && import.meta.env
+      ? String(import.meta.env.VITE_RELAY_BASE || "")
+      : "";
+  const cleaned = raw.trim().replace(/\/+$/, "");
+  return /^https?:\/\/.+/i.test(cleaned) ? cleaned : "";
+}
+
+export function getRelayBaseUrl(override = null) {
+  const custom =
+    override && override.playMode === "relay" && typeof override.customUrl === "string"
+      ? override.customUrl.trim().replace(/\/+$/, "")
+      : "";
+  if (/^https?:\/\/.+/i.test(custom)) {
+    return custom;
+  }
+  return getGlobalRelayBaseUrl();
+}
+
+function buildRelayMasterUrl(baseUrl, channelId) {
+  const cleanBase = String(baseUrl || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\/.+/i.test(cleanBase) || !channelId) return "";
+  if (/\/master\.m3u8(?:\?|$|#)/i.test(cleanBase)) {
+    return cleanBase;
+  }
+  return `${cleanBase}/c/${encodeURIComponent(channelId)}/master.m3u8`;
+}
+
+function buildRelaySource(canal, baseUrl) {
+  const masterUrl = buildRelayMasterUrl(baseUrl, canal?.id);
+  if (!masterUrl) return null;
+  const isHttps = /^https:\/\//i.test(masterUrl);
+  return {
+    proveedorId: `${canal.id}-relay`,
+    proveedor: "Relay Externo · HLS",
+    canal: canal.nombre,
+    tipo: "hls",
+    url: isHttps ? masterUrl : `${buildHlsUrl(masterUrl, masterUrl)}&full=1`,
+    rawUrl: masterUrl,
+    referer: masterUrl,
+    directPlay: isHttps,
+    forceFullProxy: !isHttps,
+    calidad: canal.calidad || "1080p",
+    idioma: canal.idioma || "AR",
+    verificado: true,
+    exacto: true,
+    isRelay: true,
+  };
+}
+
 function resolveCustomChannelSources(canal) {
+  const mode = canal?.playMode || "auto";
+  if (mode === "relay") {
+    const relayBase = getRelayBaseUrl(canal);
+    const relaySrc = relayBase ? buildRelaySource(canal, relayBase) : null;
+    return relaySrc ? [relaySrc] : [];
+  }
+
   const url = String(canal?.customUrl || "").trim();
   if (!/^https?:\/\/.+/i.test(url)) return [];
-  const mode = canal.playMode || "auto";
   const idioma = canal.idioma || "ES";
   const calidad = canal.calidad || "1080p";
   const isHttps = /^https:\/\//i.test(url);
@@ -1665,10 +1736,23 @@ export async function resolverCanalTv24(canal, options = {}) {
     return [];
   }
 
-  if (effectiveCanal.customUrl) {
+  if (effectiveCanal.playMode === "relay") {
     const customSources = resolveCustomChannelSources(effectiveCanal);
     if (customSources.length > 0) {
       return customSources;
+    }
+  } else if (effectiveCanal.customUrl) {
+    const customSources = resolveCustomChannelSources(effectiveCanal);
+    if (customSources.length > 0) {
+      return customSources;
+    }
+  }
+
+  if (effectiveCanal.requiresRelay) {
+    const globalRelay = getGlobalRelayBaseUrl();
+    if (globalRelay) {
+      const relaySrc = buildRelaySource(effectiveCanal, globalRelay);
+      if (relaySrc) return [relaySrc];
     }
   }
 
