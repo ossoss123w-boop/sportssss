@@ -11,9 +11,10 @@ const provider = {
   },
   async buscar(evento, options = {}) {
     return resolverFuente(evento, this, [
+      "https://mitarjeta.mobi/",
+      "https://tarjetavirtual.mobi/",
       "https://pirlo.store/",
       "https://tarjetaroja.info/",
-      "https://pelotalibretv.nl/",
     ], options);
   },
 };

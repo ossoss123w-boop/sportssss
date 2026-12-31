@@ -25,6 +25,7 @@ const provider = {
     return resolverFuente(evento, this, [
       this.buildSearchHurl(q),
       this.origen,
+      "https://methstreams.asia/",
       "https://methstreamstv.site/",
     ], options);
   },

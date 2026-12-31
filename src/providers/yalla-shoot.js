@@ -24,6 +24,7 @@ const provider = {
     await Promise.allSettled(
       [
         "https://yalla-shoot.trade/matches-today/",
+        "https://yalmaa.asia/",
         "https://yallashoot.store/matches-today/",
         "https://yalla4.website/matches-today/",
         "https://yallakhaleej.online/",
@@ -40,14 +41,27 @@ const provider = {
           if (!resp.ok) return;
           const html = await resp.text();
           const cardRegex =
-            /<a\b[^>]*href\s*=\s*["'](https?:\/\/[^"']+)["'][^>]*aria-label\s*=\s*["']([^"']+)["'][^>]*>/gi;
+            /<a\b[^>]*href\s*=\s*["'](https?:\/\/[^"']+)["']([^>]*)>([\s\S]*?)<\/a>/gi;
           const matchedLinks = [];
+          const scheduleNorm = scheduleUrl.replace(/\/+$/, "");
           let m;
           while ((m = cardRegex.exec(html)) !== null) {
             const href = m[1];
-            const label = m[2];
+            const hrefNorm = href.replace(/\/+$/, "");
+            if (hrefNorm === this.origen || hrefNorm === scheduleNorm || /\/matches-(?:today|yesterday|tomorrow)\/?$/i.test(hrefNorm)) {
+              continue;
+            }
+            const attrs = m[2] || "";
+            const aria = (attrs.match(/aria-label\s*=\s*["']([^"']+)["']/i) || [])[1] || "";
+            if (/^(?:facebook|twitter|telegram|youtube|instagram|whatsapp)$/i.test(aria.trim())) {
+              continue;
+            }
+            const innerText = m[3].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+            const label = `${aria} ${innerText}`.trim();
             if (scoreStrictEventMatch(`${label} ${href}`, evento) > 0) {
-              matchedLinks.push({ href, label });
+              if (!matchedLinks.some((x) => x.href === href)) {
+                matchedLinks.push({ href, label });
+              }
             }
           }
 

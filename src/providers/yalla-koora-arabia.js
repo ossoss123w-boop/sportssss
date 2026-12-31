@@ -18,6 +18,8 @@ const provider = {
       [
         "https://yallakhaleej.online/",
         "https://as-kooora.com/",
+        "https://koratn.net/",
+        "https://yalmaa.asia/",
         "https://29.pinkshooters.com/",
         "https://yalla4.website/matches-today/",
         this.buildSearchHurl(q),

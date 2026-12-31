@@ -168,10 +168,13 @@ export default function StreamModal({
   const [bypassRelayGate, setBypassRelayGate] = useState(false);
   const [relayGateNonce, setRelayGateNonce] = useState(0);
   const [iframeGate, setIframeGate] = useState({ key: "", status: "loading", reason: "" });
+  const [iframeAutoDirectKeys, setIframeAutoDirectKeys] = useState(() => new Set());
+  const [iframeFailoverExhausted, setIframeFailoverExhausted] = useState(false);
 
   const playerContainerRef = useRef(null);
   const videoRef = useRef(null);
   const iframeRef = useRef(null);
+  const activeIframeKeyRef = useRef("");
   const hlsRef = useRef(null);
   const watchdogRef = useRef(null);
   const iframeTimerRef = useRef(null);
@@ -186,6 +189,7 @@ export default function StreamModal({
   const everConfirmedRef = useRef(false);
   const autoCycleCountRef = useRef(0);
   const attempted1080KeysRef = useRef(new Set());
+  const autoSkippedIframeKeysRef = useRef(new Set());
   const enhanceNoticeTimerRef = useRef(null);
 
   const limpiarWatchdog = useCallback(() => {
@@ -337,7 +341,10 @@ export default function StreamModal({
     setBypassRelayGate(false);
     setRelayGateNonce(0);
     setIframeGate({ key: "", status: "loading", reason: "" });
+    setIframeAutoDirectKeys(new Set());
+    setIframeFailoverExhausted(false);
     attempted1080KeysRef.current = new Set();
+    autoSkippedIframeKeysRef.current = new Set();
     if (enhanceNoticeTimerRef.current) {
       clearTimeout(enhanceNoticeTimerRef.current);
       enhanceNoticeTimerRef.current = null;
@@ -376,8 +383,17 @@ export default function StreamModal({
   const isRelayGateCandidate = Boolean(
     evento?.requiresRelay && !hasVerifiedHlsSource && !bypassRelayGate
   );
+  const allRelayBackupsFailed = Boolean(
+    !cargando &&
+      (fuentes.length === 0 ||
+        Boolean(hlsError) ||
+        (fuentes.length > 0 && fallidos.size >= fuentes.length) ||
+        iframeFailoverExhausted)
+  );
+  // No bloquear de entrada si existen respaldos web/HLS disponibles: hacer auto-failover primero
+  // y mostrar "Este canal requiere relay externo" solo cuando no quedan respaldos vivos.
   const shouldBlockForRelayGate = Boolean(
-    isRelayGateCandidate && relayHealth.status !== "ready"
+    isRelayGateCandidate && relayHealth.status !== "ready" && allRelayBackupsFailed
   );
 
   // Puerta doble de salud para canales requiresRelay: exige VITE_RELAY_BASE no vacía Y /health == 200
@@ -505,6 +521,9 @@ export default function StreamModal({
     setReproduciendoConfirmado(false);
     setFallidos(new Set());
     setPromotedHls(null);
+    setIframeAutoDirectKeys(new Set());
+    setIframeFailoverExhausted(false);
+    autoSkippedIframeKeysRef.current = new Set();
     everConfirmedRef.current = false;
     autoCycleCountRef.current = 0;
   }, [idiomaActivo]);
@@ -1462,7 +1481,69 @@ export default function StreamModal({
   );
 
   const activeIframeKey = `${fuenteUrlKey}-${modoEmbed}-${iframeReloadKey}`;
+  activeIframeKeyRef.current = activeIframeKey;
   const embedHostLabel = extraerHostSeguro(fuenteRawKey || fuenteUrlKey) || "servidor externo";
+
+  // Auto-failover de iframes: si Túnel Proxy Pro falla (403/timeout/about:blank), probar modo directo
+  // y si también falla, saltar automáticamente al siguiente servidor disponible antes de mostrar error.
+  useEffect(() => {
+    if (
+      !evento?.id ||
+      !fuenteUrlKey ||
+      esReproductorHtml5 ||
+      isFreeLocked ||
+      shouldBlockForRelayGate
+    ) {
+      return undefined;
+    }
+    if (iframeGate.key !== activeIframeKey || iframeGate.status !== "error") {
+      return undefined;
+    }
+
+    if (modoEmbed === "proxy" && !iframeAutoDirectKeys.has(fuenteUrlKey)) {
+      setIframeAutoDirectKeys((prev) => {
+        const next = new Set(prev);
+        next.add(fuenteUrlKey);
+        return next;
+      });
+      setModoEmbed("direct");
+      setProxyBlockedHost(null);
+      setAutoSkipAviso(
+        `${iframeGate.reason || `Fallo en ${embedHostLabel}`} — cambiando a modo directo...`
+      );
+      return undefined;
+    }
+
+    const hasNextUntried = fuentesFiltradas.some(
+      (src, idx) => idx !== indiceActivo && !fallidos.has(src.url)
+    );
+    if (hasNextUntried && !autoSkippedIframeKeysRef.current.has(fuenteUrlKey)) {
+      autoSkippedIframeKeysRef.current.add(fuenteUrlKey);
+      saltarASiguienteServidor(iframeGate.reason || `Fallo en ${embedHostLabel}`);
+      return undefined;
+    }
+
+    setIframeFailoverExhausted(true);
+    return undefined;
+  }, [
+    activeIframeKey,
+    embedHostLabel,
+    esReproductorHtml5,
+    evento?.id,
+    fallidos,
+    fuenteUrlKey,
+    fuentesFiltradas,
+    iframeAutoDirectKeys,
+    iframeGate.key,
+    iframeGate.reason,
+    iframeGate.status,
+    indiceActivo,
+    isFreeLocked,
+    modoEmbed,
+    saltarASiguienteServidor,
+    setModoEmbed,
+    shouldBlockForRelayGate,
+  ]);
 
   // Wrapper anti-fallos para embeds iframe: timeout 8 s + comprobación de red + postMessage
   useEffect(() => {
@@ -1588,21 +1669,45 @@ export default function StreamModal({
       setIframeAviso("");
     };
 
+    let postCheckTimer1 = null;
+    let postCheckTimer2 = null;
+    if (modoEmbed === "proxy") {
+      const checkProxiedEmbedError = () => {
+        if (cancelled || activeIframeKeyRef.current !== activeIframeKey) return;
+        try {
+          const txt = iframeRef.current?.contentDocument?.body?.innerText || "";
+          const failMatch = txt.match(
+            /(Verification failed|Remove sandbox attributes|Direct access blocked|Referrer check failed|HTTP\s*(?:403|404|502|503|504)|Host\s+bloqueado)/i
+          );
+          if (failMatch) {
+            limpiarIframeTimer();
+            setIframeGate((prev) =>
+              prev.key === activeIframeKey && prev.status !== "error"
+                ? {
+                    key: activeIframeKey,
+                    status: "error",
+                    reason: `${failMatch[1]} en ${embedHostLabel} vía túnel proxy`,
+                  }
+                : prev
+            );
+          }
+        } catch {
+          // Cross-origin frame: no inspeccionar DOM
+        }
+      };
+      postCheckTimer1 = setTimeout(checkProxiedEmbedError, 1200);
+      postCheckTimer2 = setTimeout(checkProxiedEmbedError, 3000);
+    }
+
     window.addEventListener("message", onMessage);
 
-    const iframeEl = iframeRef.current;
     return () => {
       cancelled = true;
       probeCtrl.abort();
+      if (postCheckTimer1) clearTimeout(postCheckTimer1);
+      if (postCheckTimer2) clearTimeout(postCheckTimer2);
       window.removeEventListener("message", onMessage);
       limpiarIframeTimer();
-      if (iframeEl) {
-        try {
-          iframeEl.src = "about:blank";
-        } catch {
-          // ignorar
-        }
-      }
     };
   }, [
     activeIframeKey,
@@ -1617,6 +1722,7 @@ export default function StreamModal({
     demotedPromotedKeys,
     limpiarIframeTimer,
     onRejectedHost,
+    setModoEmbed,
     isFreeLocked,
     shouldBlockForRelayGate,
   ]);
@@ -1757,6 +1863,8 @@ export default function StreamModal({
     wakeTvOsd();
     if (fuentesFiltradas.length > 1) {
       setAutoSkipAviso("");
+      setHlsError("");
+      setIframeFailoverExhausted(false);
       setIndiceActivo((prev) => (prev - 1 + fuentesFiltradas.length) % fuentesFiltradas.length);
       return;
     }
@@ -1769,6 +1877,8 @@ export default function StreamModal({
     wakeTvOsd();
     if (fuentesFiltradas.length > 1) {
       setAutoSkipAviso("");
+      setHlsError("");
+      setIframeFailoverExhausted(false);
       setIndiceActivo((prev) => (prev + 1) % fuentesFiltradas.length);
       return;
     }
@@ -2260,6 +2370,13 @@ export default function StreamModal({
                       type="button"
                       data-focusable="true"
                       onClick={() => {
+                        setFallidos(new Set());
+                        setHlsError("");
+                        setIframeFailoverExhausted(false);
+                        setIframeAutoDirectKeys(new Set());
+                        setIframeGate({ key: "", status: "loading", reason: "" });
+                        autoSkippedIframeKeysRef.current = new Set();
+                        setIndiceActivo(0);
                         setRelayGateNonce((n) => n + 1);
                         onRetry?.(evento);
                       }}
@@ -2272,7 +2389,18 @@ export default function StreamModal({
                       <button
                         type="button"
                         data-focusable="true"
-                        onClick={() => setBypassRelayGate(true)}
+                        onClick={() => {
+                          setBypassRelayGate(true);
+                          setFallidos(new Set());
+                          setHlsError("");
+                          setIframeFailoverExhausted(false);
+                          setIframeAutoDirectKeys(new Set());
+                          setIframeGate({ key: "", status: "loading", reason: "" });
+                          autoSkippedIframeKeysRef.current = new Set();
+                          setIndiceActivo(0);
+                          setIframeReloadKey((k) => k + 1);
+                          setReintentoNonce((n) => n + 1);
+                        }}
                         className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-[#141A24] px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-white/35 hover:bg-[#1C2434]"
                       >
                         Probar respaldo web
@@ -2388,6 +2516,7 @@ export default function StreamModal({
                       type="button"
                       data-focusable="true"
                       onClick={() => {
+                        setIframeFailoverExhausted(false);
                         setIframeGate({ key: activeIframeKey, status: "loading", reason: "" });
                         setIframeReloadKey((k) => k + 1);
                       }}
@@ -2456,7 +2585,9 @@ export default function StreamModal({
                         ? buildSafeProxyEmbedUrl(fuenteActiva)
                         : fuenteActiva.url
                     }
-                    onLoad={() => {
+                    onLoad={(ev) => {
+                      if (iframeRef.current && ev.currentTarget !== iframeRef.current) return;
+                      if (activeIframeKeyRef.current !== activeIframeKey) return;
                       limpiarIframeTimer();
                       try {
                         const href = iframeRef.current?.contentWindow?.location?.href;
@@ -2480,18 +2611,14 @@ export default function StreamModal({
                         try {
                           const txt = iframeRef.current?.contentDocument?.body?.innerText || "";
                           const failMatch = txt.match(
-                            /(Verification failed|HTTP\s*(?:403|404|502|503|504)|Host\s+bloqueado)/i
+                            /(Verification failed|Remove sandbox attributes|Direct access blocked|Referrer check failed|HTTP\s*(?:403|404|502|503|504)|Host\s+bloqueado)/i
                           );
                           if (failMatch) {
-                            if (fuentesFiltradas.length > 1) {
-                              saltarASiguienteServidor(`${failMatch[1]} en ${embedHostLabel}`);
-                            } else {
-                              setIframeGate({
-                                key: activeIframeKey,
-                                status: "error",
-                                reason: `${failMatch[1]} en ${embedHostLabel} vía túnel proxy`,
-                              });
-                            }
+                            setIframeGate({
+                              key: activeIframeKey,
+                              status: "error",
+                              reason: `${failMatch[1]} en ${embedHostLabel} vía túnel proxy`,
+                            });
                             return;
                           }
                         } catch {
@@ -3068,6 +3195,7 @@ export default function StreamModal({
                       onClick={() => {
                         setAutoSkipAviso("");
                         setHlsError("");
+                        setIframeFailoverExhausted(false);
                         setIndiceActivo(idx);
                       }}
                       className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left transition-colors ${
@@ -3168,14 +3296,17 @@ function daddyliveStatusText(target) {
   if (!target || typeof target !== "object") return "";
   if (target.status === "blocked") {
     const codeStr = target.httpStatus ? `HTTP ${target.httpStatus}` : "403/503";
-    return `Origen thedaddy.pk: ${codeStr} (Turnstile / antibot).`;
+    return `Origen dlstreams.pk: ${codeStr} (Turnstile / antibot).`;
   }
   if (target.status === "fail") {
     const codeStr = target.httpStatus ? `HTTP ${target.httpStatus}` : "Timeout / CORS";
-    return `Origen thedaddy.pk: ${codeStr}.`;
+    return `Origen dlstreams.pk: ${codeStr}.`;
   }
   if (target.status === "ok") {
-    return `Origen thedaddy.pk: HTTP ${target.httpStatus || 200} en HTML — el flujo HLS exige relay con IP fija y cookies.`;
+    if (target.httpStatus >= 300 && target.httpStatus < 400) {
+      return `Origen dlstreams.pk: redirección HTTP ${target.httpStatus} — usando respaldo directo.`;
+    }
+    return `Origen dlstreams.pk: HTTP ${target.httpStatus || 200} en HTML — el flujo HLS exige relay con IP fija y cookies.`;
   }
   return "";
 }

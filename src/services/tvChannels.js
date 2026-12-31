@@ -37,6 +37,10 @@ const BEIN_ARABIC_CHANNELS = [
       tipo: "bein-tunnel",
       experimental: true,
       requiresRelay: true,
+      slug: `bein-sports-hd-${num}`,
+      splayerFallbacks: [
+        `https://27day.publicvm.com/splayer/Live${num}.php`,
+      ],
       daddyId: String(90 + num),
     };
   }),
@@ -798,11 +802,31 @@ async function fetchProxyText(targetUrl, referer, options = {}) {
 const DEAD_OR_NON_LIVE_EMBED_RE =
   /(?:youtube\.com|youtu\.be|1\.shootinggames1\.com\/albaplayer\/.*\?serv=0)/i;
 
+function getExpectedBeinNumber(canal) {
+  const m = String(canal?.id || "").match(/^tv-bein-hd(\d+)-ar$/i);
+  return m ? Number(m[1]) : 0;
+}
+
+export function isWrongBeinChannelUrl(rawUrl, canal) {
+  const expected = getExpectedBeinNumber(canal);
+  if (!expected || expected <= 1 || !rawUrl) return false;
+  const s = String(rawUrl);
+  const liveMatch = s.match(/\/Live(\d+)\.php/i);
+  if (liveMatch && Number(liveMatch[1]) !== expected) return true;
+  const hlsMatch = s.match(/\/hls\/(\d+)\//i);
+  if (hlsMatch && Number(hlsMatch[1]) !== expected) return true;
+  return false;
+}
+
 async function resolveSplayerPage(splayerUrl, referer, canal, options = {}) {
   const page = await fetchProxyPage(splayerUrl, referer, options);
   if (!page?.text) return { hls: [], iframe: null };
 
   const effectiveSplayerUrl = page.finalUrl || splayerUrl;
+  if (isWrongBeinChannelUrl(effectiveSplayerUrl, canal)) {
+    return { hls: [], iframe: null };
+  }
+
   const found = extractEmbedSourcesFromHtml(
     page.text,
     effectiveSplayerUrl,
@@ -810,23 +834,47 @@ async function resolveSplayerPage(splayerUrl, referer, canal, options = {}) {
     canal.nombre,
     true
   );
-  const hlsCandidates = found.filter((s) => s.tipo === "hls").slice(0, 2);
+  const hlsCandidates = found
+    .filter((s) => s.tipo === "hls" && !isWrongBeinChannelUrl(s.rawUrl || s.url, canal))
+    .slice(0, 2);
   const verifiedHls = [];
 
   for (const hlsSrc of hlsCandidates) {
     if (options.signal?.aborted) break;
-    const hlsFullUrl = hlsSrc.url?.includes("&full=1") ? hlsSrc.url : `${hlsSrc.url}&full=1`;
-    const probed = await probeHlsSource({ ...hlsSrc, url: hlsFullUrl, forceFullProxy: true }, options);
+    const rawHls = hlsSrc.rawUrl || "";
+    let probed = null;
+
+    if (/^https:\/\//i.test(rawHls) && !/publicvm\.com/i.test(rawHls)) {
+      probed = await probeHlsSource(
+        {
+          ...hlsSrc,
+          url: rawHls,
+          rawUrl: rawHls,
+          directPlay: true,
+          forceFullProxy: false,
+        },
+        options
+      ).catch(() => null);
+    }
+
+    if (!probed?.verificado && !options.signal?.aborted) {
+      const hlsFullUrl = hlsSrc.url?.includes("&full=1") ? hlsSrc.url : `${hlsSrc.url}&full=1`;
+      probed = await probeHlsSource(
+        { ...hlsSrc, url: hlsFullUrl, directPlay: false, forceFullProxy: true },
+        options
+      ).catch(() => null);
+    }
+
     if (probed?.verificado) {
       verifiedHls.push({
         ...probed,
-        url: probed.url?.includes("&full=1") ? probed.url : `${probed.url}&full=1`,
-        forceFullProxy: true,
         proveedorId: canal.id,
         proveedor: "beIN · HTML5 Directo",
         canal: canal.nombre,
         idioma: canal.idioma || "AR",
       });
+    } else if (probed?.probeError) {
+      options.diagnostics?.push(probed.probeError);
     }
   }
 
@@ -880,22 +928,23 @@ async function resolveDaddyBackupSources(daddyId, label, idioma, options = {}) {
     });
   };
 
-  // Usar dlstreams.pk y thedaddy.pk como contenedores válidos (dembed.st directo da 403 sin Referer de dlstreams.pk)
+  // Priorizar dlstreams.pk y thedaddy.li (thedaddy.pk responde 301 -> thedaddy.li -> dlstreams.pk)
   const dlstreamsUrl = `https://dlstreams.pk/stream/stream-${daddyId}.php`;
-  const thedaddyStreamUrl = `https://thedaddy.pk/stream/stream-${daddyId}.php`;
-  const watchUrl = `https://thedaddy.pk/watch.php?id=${daddyId}`;
+  const thedaddyLiStreamUrl = `https://thedaddy.li/stream/stream-${daddyId}.php`;
+  const watchUrl = `https://dlstreams.pk/watch.php?id=${daddyId}`;
 
   addSrc(dlstreamsUrl, watchUrl, `Respaldo ${1 + suffixOffset}`);
-  addSrc(thedaddyStreamUrl, watchUrl, `Respaldo ${2 + suffixOffset}`);
-  addSrc(watchUrl, "https://thedaddy.pk/", `Respaldo ${3 + suffixOffset}`);
+  addSrc(thedaddyLiStreamUrl, watchUrl, `Respaldo ${2 + suffixOffset}`);
+  addSrc(watchUrl, "https://dlstreams.pk/", `Respaldo ${3 + suffixOffset}`);
   return results;
 }
 
-function decodeStreamxPlaybackUrl(html) {
+export function decodeStreamxPlaybackUrl(html) {
   if (!html || typeof html !== "string") return "";
-  const idx = html.indexOf("var playbackURL");
+  let idx = html.indexOf("var cdnpeerPayload");
+  if (idx < 0) idx = html.indexOf("var playbackURL");
   if (idx < 0) return "";
-  const chunk = html.slice(idx, idx + 16000);
+  const chunk = html.slice(idx, idx + 18000);
   const arrMatch = chunk.match(
     /(\w+)\s*=\s*(\[\[\d+\s*,\s*"[^"]+"\](?:\s*,\s*\[\d+\s*,\s*"[^"]+"\])*\]);/
   );
@@ -930,7 +979,20 @@ function decodeStreamxPlaybackUrl(html) {
       return "";
     }
   }
-  return /^https?:\/\/.+\.m3u8/i.test(decoded) ? decoded : "";
+  const trimmed = decoded.trim();
+  if (/^https?:\/\/.+\.m3u8/i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed?.src === "string" && /^https?:\/\/.+\.m3u8/i.test(parsed.src)) {
+        return parsed.src;
+      }
+    } catch {
+      // fall through to regex extract
+    }
+  }
+  const m3u8Match = trimmed.match(/https?:\/\/[^"'\s<>]+\.m3u8(?:\?[^"'\s<>]*)?/i);
+  return m3u8Match ? m3u8Match[0] : "";
 }
 
 async function resolveStreamxStreamSources(slugs = [], label, idioma, options = {}) {
@@ -1076,6 +1138,8 @@ async function resolveBeinTunnel(canal, options = {}) {
   const hlsSources = [];
   const iframeSources = [];
   const seenUrls = new Set();
+  const diagnostics = [];
+  const extractorOpts = { ...options, diagnostics };
 
   const pushUnique = (targetList, item) => {
     const key = item?.rawUrl || item?.url;
@@ -1120,7 +1184,7 @@ async function resolveBeinTunnel(canal, options = {}) {
   const fallbacks = Array.isArray(canal.splayerFallbacks) ? canal.splayerFallbacks : [];
   const primaryFallbackPromise =
     fallbacks[0] && !signal?.aborted
-      ? resolveSplayerPage(fallbacks[0], "https://36.shootinggames1.com/", { ...canal, idioma }, { signal, onRejectedHost })
+      ? resolveSplayerPage(fallbacks[0], "https://36.shootinggames1.com/", { ...canal, idioma }, extractorOpts)
       : Promise.resolve(null);
 
   const scrapePinkTargets = async () => {
@@ -1135,7 +1199,7 @@ async function resolveBeinTunnel(canal, options = {}) {
         .map((m) => m[1])
         .filter((u) => /shootinggames|albaplayer|publicvm|blogssimo/i.test(u));
       for (const u of iframes) {
-        if (!playerCandidates.some((p) => p.url === u)) {
+        if (!isWrongBeinChannelUrl(u, canal) && !playerCandidates.some((p) => p.url === u)) {
           playerCandidates.push({ url: u, ref: pinkUrl });
         }
       }
@@ -1151,14 +1215,16 @@ async function resolveBeinTunnel(canal, options = {}) {
     for (const cand of playerCandidates.slice(0, 2)) {
       if (signal?.aborted) break;
       if (/\/splayer\//i.test(cand.url)) {
-        foundTargets.push({ url: cand.url, ref: cand.ref });
+        if (!isWrongBeinChannelUrl(cand.url, canal)) {
+          foundTargets.push({ url: cand.url, ref: cand.ref });
+        }
         continue;
       }
       const albaHtml = await fetchProxyText(cand.url, cand.ref, options);
       if (!albaHtml) continue;
       const innerIframes = [...albaHtml.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)]
         .map((m) => m[1])
-        .filter((u) => u && !/albaplayer\/.*\?serv=/i.test(u));
+        .filter((u) => u && !/albaplayer\/.*\?serv=/i.test(u) && !isWrongBeinChannelUrl(u, canal));
       for (const inner of innerIframes.slice(0, 2)) {
         foundTargets.push({ url: inner, ref: cand.url });
       }
@@ -1201,7 +1267,7 @@ async function resolveBeinTunnel(canal, options = {}) {
     if (extraTargets.length > 0) {
       const rest = await Promise.allSettled(
         extraTargets.map((tgt) =>
-          resolveSplayerPage(tgt.url, tgt.ref, { ...canal, idioma }, { signal, onRejectedHost })
+          resolveSplayerPage(tgt.url, tgt.ref, { ...canal, idioma }, extractorOpts)
         )
       );
       for (const r of rest) {
@@ -1227,6 +1293,8 @@ async function resolveBeinTunnel(canal, options = {}) {
       idioma,
       forceFullProxy: true,
     });
+  } else if (omxxFhdRes?.probeError) {
+    diagnostics.push(omxxFhdRes.probeError);
   }
   if (omxxHdRes?.verificado) {
     pushUnique(hlsSources, {
@@ -1237,6 +1305,8 @@ async function resolveBeinTunnel(canal, options = {}) {
       idioma,
       forceFullProxy: true,
     });
+  } else if (omxxHdRes?.probeError) {
+    diagnostics.push(omxxHdRes.probeError);
   }
 
   for (const val of splayerResults || []) {
@@ -1258,7 +1328,20 @@ async function resolveBeinTunnel(canal, options = {}) {
     }
   }
 
-  return [...hlsSources, ...dedupedBackups, ...iframeSources];
+  const uniqueReasons = Array.from(
+    new Set(diagnostics.map((d) => d?.reason).filter(Boolean))
+  ).slice(0, 3);
+  const diagText = uniqueReasons.join(" · ");
+  const backups = [...dedupedBackups, ...iframeSources];
+
+  if (hlsSources.length === 0 && diagText && backups.length > 0) {
+    return backups.map((src) => ({
+      ...src,
+      extractorDiagnostics: diagText,
+    }));
+  }
+
+  return [...hlsSources, ...backups];
 }
 
 async function resolveSpanishMulti(canal, options = {}) {
@@ -1551,7 +1634,7 @@ export function getChannelDefaultRefUrl(canal) {
   if (Array.isArray(canal.tvf90Slugs) && canal.tvf90Slugs.length > 0) {
     return `https://tvf90.com/5.php?stream=${canal.tvf90Slugs[0]}`;
   }
-  if (canal.daddyId) return `https://thedaddy.pk/watch.php?id=${canal.daddyId}`;
+  if (canal.daddyId) return `https://dlstreams.pk/watch.php?id=${canal.daddyId}`;
   return "";
 }
 

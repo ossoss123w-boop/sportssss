@@ -6,7 +6,7 @@ import {
 } from "./_extractor.js";
 import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
-const DADDY_ORIGINS = ["https://thedaddy.pk", "https://thedaddy.li"];
+const DADDY_ORIGINS = ["https://dlstreams.pk", "https://thedaddy.li", "https://thedaddy.pk"];
 
 const provider = {
   id: "daddylive",

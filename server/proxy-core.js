@@ -17,6 +17,9 @@ export const EMBED_FRAME_HEADERS = {
 const AD_SCRIPT_PATTERN =
   /(ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|aclib|acscdn\.com|czernik\.org|marksdespitelinear\.com|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|waterera\.net|embed\.tawk\.to|puJsDomain|openWindowIFrame|openWindowA|runPop|runAutoTag|llvpn\.com|justestslacked|wpnxiswpuyrfn|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|waust\.at|disable-devtool|cogwayskerb|histats\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
 
+const AD_INLINE_PATTERN =
+  /(ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|aclib|acscdn\.com|czernik\.org|marksdespitelinear\.com|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|waterera\.net|embed\.tawk\.to|puJsDomain|openWindowIFrame|openWindowA|runPop|runAutoTag|llvpn\.com|justestslacked|wpnxiswpuyrfn|popads|popcash|exoclick|juicyads|propellerads|adsterra|hilltopads|clickadu|monetag|realsrv\.com|magsrv\.com|onclickalgo\.com|popunder\.net|tsyndicate\.com|trafficjunky\.net|trafficstars\.com|ero-advertising|popmyads|bidgear|adnxs\.com|wyylde|top-vpn|capitalhospitals\.org|imasdk\.googleapis\.com|pubads\.g\.doubleclick|betteradsystem|a-ads\.com|coinzilla|bitmedia|admaven|adcash|clickaine|galaksion|richads|adspyglass|vdo\.ai|waust\.at|cogwayskerb|histats\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|taboola\.com|outbrain\.com)/i;
+
 function buildUpstreamHeaders(targetUrl, referer, extraContentType = "", method = "GET") {
   const u = new URL(targetUrl);
   const effectiveRef = referer || `${u.origin}/`;
@@ -112,6 +115,9 @@ function notifyHlsDiscovered(absUrl){
   }catch(e){}
 }
 
+try{
+  if(typeof window.DisableDevtool==="undefined"){window.DisableDevtool=function(){};window.DisableDevtool.isSuspend=false;}
+}catch(e){}
 try{
   Object.defineProperty(window,"frameElement",{get:function(){return null;},configurable:true});
 }catch(e){}
@@ -427,9 +433,10 @@ export function rewriteEmbedHtml(htmlText, effectiveUrl, proxyOrigin = "", refer
   let out = htmlText
     // Strip frame-blocking meta directives
     .replace(/<meta[^>]+http-equiv\s*=\s*["'](?:X-Frame-Options|Content-Security-Policy|Content-Security-Policy-Report-Only|refresh)["'][^>]*>/gi, "")
-    // Strip known popup/ad/anti-devtools script tags
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (block) => {
-      if (AD_SCRIPT_PATTERN.test(block)) return "";
+    // Strip known popup/ad script tags while keeping inline player scripts intact
+    .replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (block, attrs, body) => {
+      if (/\bsrc\s*=/i.test(attrs) && AD_SCRIPT_PATTERN.test(attrs)) return "";
+      if (AD_INLINE_PATTERN.test(body)) return "";
       return block;
     })
     // Strip target="_blank" on anchors/forms
@@ -475,6 +482,9 @@ export function rewriteEmbedHtml(htmlText, effectiveUrl, proxyOrigin = "", refer
       if (lowerTag === "link" && lowerAttr !== "href") return full;
       if (lowerTag !== "link" && lowerAttr === "href") return full;
       const rewritten = rewriteAttrUrl(val, lowerTag === "iframe");
+      if (lowerTag === "iframe" && (!rewritten || rewritten === "about:blank")) {
+        return "";
+      }
       return `<${tag}${pre} ${attr}=${quote}${rewritten}${quote}${post}>`;
     }
   );

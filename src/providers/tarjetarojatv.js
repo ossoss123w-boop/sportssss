@@ -7,7 +7,7 @@ import {
 } from "./_extractor.js";
 import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
-const TARJETA_API = "https://www.tarjetarojatv.center/agendarojatx.json";
+const TARJETA_API = "https://tarjetarojatv.bid/agendarojatx.json";
 const TARJETA_API_FALLBACK = "https://www.tarjetarojatv.uk/agendarojatx.json";
 
 function decodeTarjetaEmbed(embedIframe = "") {
@@ -27,10 +27,10 @@ const provider = {
   id: "tarjetarojatv",
   nombre: "Tarjeta Roja HD (ES)",
   deportes: ["Futbol", "Baloncesto", "Tenis", "Motor", "MMA"],
-  origen: "https://www.tarjetarojatv.center",
+  origen: "https://tarjetarojatv.bid",
   idiomaDefault: "ES",
   buildSearchHurl() {
-    return "https://www.tarjetarojatv.center/";
+    return "https://tarjetarojatv.bid/";
   },
   async buscar(evento, options = {}) {
     const { signal = null, onRejectedHost = null } = options;

@@ -132,7 +132,6 @@ const ALLOWED_HOSTS = [
   "soccer-player-3463.pages.dev",
   "futbolenvivo.cfd",
   "futbollibrehd.org",
-  "koora-live.tv",
   "shoot-yalla.com",
   "koora.city",
   "yallakhaleej.online",
@@ -247,6 +246,21 @@ const ALLOWED_HOSTS = [
   "adabmedia.com",
   "ranapkz.site",
   "192.142.25.161",
+  // Redirects y mirrors verificados en producción (ES / AR / EN)
+  "rojadirectame.com",
+  "tarjetarojatv.bid",
+  "tarjetavirtual.mobi",
+  "mitarjeta.mobi",
+  "pelotalibremas.org",
+  "matchlivenow.live",
+  "koratn.net",
+  "yalmaa.asia",
+  "yalla.taxi",
+  "streamingfree.tv",
+  "totallsportek.com",
+  "methstreams.asia",
+  "kooralives.com.im",
+  "streamveri.xyz",
 ];
 
 /**
@@ -258,7 +272,7 @@ const HEALTH_TARGETS = [
   { id: "ppv-st", healthUrl: "https://api.ppv.st/api/streams" },
   { id: "adstrim", healthUrl: "https://adstrim.quest/api/matches" },
   { id: "pelota-libre", healthUrl: "https://api.wqxag.com/diaries.json" },
-  { id: "tarjetarojatv", healthUrl: "https://www.tarjetarojatv.center/agendarojatx.json" },
+  { id: "tarjetarojatv", healthUrl: "https://tarjetarojatv.bid/agendarojatx.json" },
 
   // Adaptadores en Español
   { id: "futbol-libre", healthUrl: "https://futbollibrehoy.org/" },
@@ -271,11 +285,11 @@ const HEALTH_TARGETS = [
   { id: "kooralive", healthUrl: "https://yallalive.st/today-matches/" },
   { id: "kora4live", healthUrl: "https://kora4live.com/today-matches/" },
   { id: "bein-match", healthUrl: "https://hdbeinmatch.com/" },
-  { id: "koora-live-tv", healthUrl: "https://koora-live.tv/" },
+  { id: "koora-live-tv", healthUrl: "https://shoot-yalla.com/" },
   { id: "yalla-koora-arabia", healthUrl: "https://yallakhaleej.online/" },
 
   // Adaptadores en Inglés / Global
-  { id: "daddylive", healthUrl: "https://thedaddy.pk/" },
+  { id: "daddylive", healthUrl: "https://dlstreams.pk/" },
   { id: "streameast", healthUrl: "https://www.streameast24.st/home2" },
   { id: "vipbox", healthUrl: "https://vipbox.ga/livenow-schedule" },
   { id: "vipleague", healthUrl: "https://liveleagues.st/" },
@@ -316,7 +330,7 @@ const AD_SCRIPT_URL_RE =
 
 // Tokens breves para neutralizar scripts inline de popunders en HTMLRewriter
 const AD_INLINE_TOKEN_RE =
-  /(?:ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|runPop|runAutoTag|aclib|popads|exoclick|juicyads|puJsDomain|openWindowIFrame|openWindowA|disable-devtool|embed\.tawk\.to|waterera\.net|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com)/i;
+  /(?:ZpQw9XkLmN8c3vR3|x4G9Tq2Kw6R7v1Dy3P0B5N8Lc9M2zF|runPop|runAutoTag|aclib|popads|exoclick|juicyads|puJsDomain|openWindowIFrame|openWindowA|embed\.tawk\.to|waterera\.net|llvpn\.com|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com)/i;
 
 // Tokens exactos de clase CSS (comparación mediante Set, nunca subcadenas)
 // Esto evita falsos positivos como header, load, loading, shadow, fade o read.
@@ -1009,6 +1023,9 @@ function notifyHlsDiscovered(absUrl){
 
 // 1) window.open bloqueado de forma no configurable + ocultación de frameElement + bloqueo target/_blank en <a>
 try{
+  if(typeof window.DisableDevtool==="undefined"){window.DisableDevtool=function(){};window.DisableDevtool.isSuspend=false;}
+}catch(e){}
+try{
   Object.defineProperty(window,"frameElement",{get:function(){return null;},configurable:true});
 }catch(e){}
 try{
@@ -1483,7 +1500,16 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
   let hasBase = false;
   let inScript = false;
   let scriptRemoved = false;
-  let scriptTail = "";
+  let scriptBuf = "";
+  const MAX_SCRIPT_BUFFER_CHARS = 262144;
+
+  const neutralizeFrameBusters = (jsText) =>
+    String(jsText || "")
+      .replace(/\bwindow\s*={2,3}\s*window\.top\b/gi, "false")
+      .replace(/\bwindow\.top\s*!={1,2}\s*window\.self\b/gi, "false")
+      .replace(/\btop\s*!={1,2}\s*self\b/gi, "false")
+      .replace(/\b(?:window\.)?top\.location\s*=/gi, "void 0&&")
+      .replace(/\b(?:window\.)?parent\.location\s*=/gi, "void 0&&");
 
   const rewriter = new HTMLRewriter()
     // 1) Inyección prioritaria como primer <script> dentro de <head>
@@ -1568,12 +1594,12 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
         }
       },
     })
-    // 4) <script>: filtrar dominios/tokens de anuncios y reescribir src
+    // 4) <script>: filtrar dominios/tokens de anuncios, neutralizar frame-busters y reescribir src
     .on("script", {
       element(el) {
         inScript = true;
         scriptRemoved = false;
-        scriptTail = "";
+        scriptBuf = "";
         const src = el.getAttribute("src");
         if (src) {
           if (AD_SCRIPT_URL_RE.test(src)) {
@@ -1598,25 +1624,32 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
           chunk.replace("");
           if (chunk.lastInTextNode) {
             inScript = false;
-            scriptTail = "";
+            scriptBuf = "";
           }
           return;
         }
-        const combined = scriptTail + chunk.text;
-        if (AD_INLINE_TOKEN_RE.test(combined)) {
+        scriptBuf += chunk.text;
+        if (AD_INLINE_TOKEN_RE.test(scriptBuf)) {
           chunk.replace("");
           scriptRemoved = true;
           if (chunk.lastInTextNode) {
             inScript = false;
-            scriptTail = "";
+            scriptBuf = "";
           }
           return;
         }
-        // Solo conservar una cola breve (128 bytes) para detectar tokens partidos entre chunks
-        scriptTail = combined.length > 128 ? combined.slice(-128) : combined;
         if (chunk.lastInTextNode) {
+          chunk.replace(neutralizeFrameBusters(scriptBuf));
           inScript = false;
-          scriptTail = "";
+          scriptBuf = "";
+          return;
+        }
+        if (scriptBuf.length >= MAX_SCRIPT_BUFFER_CHARS) {
+          const safeFlushLen = scriptBuf.length - 128;
+          chunk.replace(neutralizeFrameBusters(scriptBuf.slice(0, safeFlushLen)));
+          scriptBuf = scriptBuf.slice(safeFlushLen);
+        } else {
+          chunk.replace("");
         }
       },
     })
@@ -1657,10 +1690,14 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
         const rewritten = rewriteHtmlAttrUrl(href, effectiveUrl, proxyOrigin, referer, {
           proxySegments,
         });
-        if (rewritten) el.setAttribute("href", rewritten);
+        if (!rewritten) {
+          el.remove();
+          return;
+        }
+        el.setAttribute("href", rewritten);
       },
     })
-    // 7) <iframe>: reescribir src/data-src con &embed=1
+    // 7) <iframe>: reescribir src/data-src con &embed=1 y eliminar iframes de anuncios
     .on("iframe", {
       element(el) {
         for (const attr of ["src", "data-src"]) {
@@ -1674,7 +1711,11 @@ function sanitizeAndRewriteHtmlResponse(upstream, effectiveUrl, proxyOrigin, ref
             isIframe: true,
             proxySegments,
           });
-          if (rewritten) el.setAttribute(attr, rewritten);
+          if (!rewritten || rewritten === "about:blank") {
+            el.remove();
+            return;
+          }
+          el.setAttribute(attr, rewritten);
         }
       },
     })
@@ -1866,40 +1907,73 @@ async function probeTarget(target, budget) {
     "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
   };
 
-  const doFetch = async (method) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), HEALTH_FETCH_TIMEOUT_MS);
-    try {
-      budget.used += 1;
-      return await fetch(target.healthUrl, {
-        method,
-        headers,
-        redirect: "manual",
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
+  const doFetchWithRedirects = async (initialMethod) => {
+    let currentUrl = target.healthUrl;
+    let method = initialMethod;
+    for (let hop = 0; hop <= 3; hop += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), HEALTH_FETCH_TIMEOUT_MS);
+      let res;
+      try {
+        budget.used += 1;
+        res = await fetch(currentUrl, {
+          method,
+          headers,
+          redirect: "manual",
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("Location");
+        if (res.body && typeof res.body.cancel === "function") {
+          await res.body.cancel().catch(() => {});
+        }
+        if (!location || budget.used >= MAX_HEALTH_SUBREQUESTS) {
+          return res;
+        }
+        let nextUrl;
+        try {
+          nextUrl = new URL(location, currentUrl);
+        } catch {
+          return res;
+        }
+        if (
+          (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") ||
+          isPrivateOrReservedHost(normalizeHostname(nextUrl.hostname))
+        ) {
+          return res;
+        }
+        currentUrl = nextUrl.toString();
+        if (res.status === 303) method = "GET";
+        continue;
+      }
+
+      return res;
     }
+    return null;
   };
 
   try {
-    let res = await doFetch("HEAD");
+    let res = await doFetchWithRedirects("HEAD");
 
-    if ((res.status === 405 || res.status === 501) && budget.used < MAX_HEALTH_SUBREQUESTS) {
+    if (res && (res.status === 405 || res.status === 501) && budget.used < MAX_HEALTH_SUBREQUESTS) {
       if (res.body && typeof res.body.cancel === "function") {
         await res.body.cancel().catch(() => {});
       }
-      res = await doFetch("GET");
+      res = await doFetchWithRedirects("GET");
     }
 
     const ttfbMs = Math.max(1, Date.now() - startedAt);
-    const httpStatus = res.status;
+    const httpStatus = res ? res.status : 0;
 
-    if (res.body && typeof res.body.cancel === "function") {
+    if (res && res.body && typeof res.body.cancel === "function") {
       await res.body.cancel().catch(() => {});
     }
 
-    if (isAntibotChallenge(res)) {
+    if (res && isAntibotChallenge(res)) {
       return {
         id: target.id,
         outcome: "blocked",
@@ -1909,7 +1983,7 @@ async function probeTarget(target, budget) {
       };
     }
 
-    if (httpStatus >= 200 && httpStatus < 400) {
+    if (httpStatus >= 200 && httpStatus < 300) {
       return {
         id: target.id,
         outcome: "ok",

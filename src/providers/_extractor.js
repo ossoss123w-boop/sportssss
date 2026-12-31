@@ -68,6 +68,27 @@ const ARABIC_TEAM_ALIASES = {
   hilal: ["الهلال"],
   nassr: ["النصر"],
   ittihad: ["الاتحاد"],
+  kholood: ["الخلود"],
+  khulood: ["الخلود"],
+  hazem: ["الحزم"],
+  hazm: ["الحزم"],
+  taawon: ["التعاون"],
+  taawoun: ["التعاون"],
+  shabab: ["الشباب"],
+  ahli: ["الأهلي", "الاهلي"],
+  ettifaq: ["الاتفاق"],
+  fateh: ["الفتح"],
+  fayha: ["الفيحاء"],
+  qadsiah: ["القادسية"],
+  qadisiyah: ["القادسية"],
+  khaleej: ["الخليج"],
+  okhdood: ["الأخدود", "الاخدود"],
+  akhdoud: ["الأخدود", "الاخدود"],
+  raed: ["الرائد"],
+  riyadh: ["الرياض"],
+  orubah: ["العروبة"],
+  damac: ["ضمك"],
+  neom: ["نيوم"],
 };
 
 const STOP_TOKENS = new Set([
@@ -315,11 +336,33 @@ export function extractEmbedSourcesFromHtml(
   return results.slice(0, 10);
 }
 
+const LATIN_TRANSLIT_SYNONYMS = {
+  kholood: ["khulood", "khulud"],
+  khulood: ["kholood", "khulud"],
+  hazem: ["hazm"],
+  hazm: ["hazem"],
+  taawon: ["taawoun"],
+  taawoun: ["taawon"],
+  qadsiah: ["qadisiyah", "qadisiya"],
+  qadisiyah: ["qadsiah", "qadisiya"],
+  okhdood: ["akhdoud", "okhdoud"],
+  akhdoud: ["okhdood"],
+  orubah: ["orooba", "oruba"],
+  fayha: ["feiha", "faiha"],
+  ettifaq: ["ittifaq", "etifaq"],
+  athletic: ["bilbao"],
+};
+
 function normalizeLatin(str = "") {
   return String(str)
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
+}
+
+function normalizeTranslitToken(token = "") {
+  if (token.length < 5) return token;
+  return token.replace(/oo|ou/g, "u").replace(/ee/g, "i");
 }
 
 function buildSideMatchers(teamName = "") {
@@ -329,19 +372,40 @@ function buildSideMatchers(teamName = "") {
     .filter((w) => w.length >= 3 && !STOP_TOKENS.has(w));
   const rawTokens = norm.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
 
-  const latin = words.length > 0 ? words : rawTokens;
+  const baseLatin = words.length > 0 ? words : rawTokens;
+  const latinSet = new Set(baseLatin);
+  for (const w of baseLatin) {
+    const syns = LATIN_TRANSLIT_SYNONYMS[w];
+    if (syns) {
+      for (const s of syns) latinSet.add(s);
+    }
+    const tr = normalizeTranslitToken(w);
+    if (tr !== w) latinSet.add(tr);
+  }
+  const compact = norm.replace(/[^a-z0-9]/g, "");
+  if (compact.length >= 6) {
+    latinSet.add(compact);
+  }
+
   const arabic = [];
   for (const [key, aliases] of Object.entries(ARABIC_TEAM_ALIASES)) {
     if (norm.includes(key)) {
       arabic.push(...aliases);
     }
   }
-  return { latin, arabic };
+  return { latin: [...latinSet], arabic };
 }
 
-function sideMatchesText(normText, rawText, matcher) {
+function sideMatchesText(normText, compactNormText, rawText, matcher) {
+  const translitText = normalizeTranslitToken(normText);
   for (const tk of matcher.latin) {
-    if (normText.includes(tk)) return true;
+    if (
+      normText.includes(tk) ||
+      translitText.includes(tk) ||
+      (tk.length >= 6 && compactNormText.includes(tk))
+    ) {
+      return true;
+    }
   }
   for (const ar of matcher.arabic) {
     if (rawText.includes(ar)) return true;
@@ -356,6 +420,7 @@ function sideMatchesText(normText, rawText, matcher) {
 export function scoreStrictEventMatch(text, evento) {
   if (!text || !evento) return 0;
   const norm = normalizeLatin(text);
+  const compactNorm = norm.replace(/[^a-z0-9]/g, "");
 
   // Sport mismatch guard
   if (evento.deporte === "Futbol") {
@@ -376,8 +441,8 @@ export function scoreStrictEventMatch(text, evento) {
   const visitanteMatcher = buildSideMatchers(evento.visitante || "");
 
   if (evento.visitante) {
-    const hitLocal = sideMatchesText(norm, text, localMatcher);
-    const hitVisitante = sideMatchesText(norm, text, visitanteMatcher);
+    const hitLocal = sideMatchesText(norm, compactNorm, text, localMatcher);
+    const hitVisitante = sideMatchesText(norm, compactNorm, text, visitanteMatcher);
     if (!hitLocal || !hitVisitante) {
       return 0;
     }
@@ -530,13 +595,15 @@ export async function unwrapUrlToHls(
 
   await walk(targetUrl, referer, 0);
 
-  // Nunca perder un embed ya emparejado exactamente (p. ej. si el paso intermedio da 403/timeout)
+  // Nunca perder un embed ya emparejado exactamente (p. ej. si el paso intermedio da 403/timeout),
+  // pero nunca devolver páginas de búsqueda o índice genérico sin reproductor.
   if (
     fallbackOnFail &&
     results.length === 0 &&
     !signal?.aborted &&
     isCloudflareSafeUrl(targetUrl) &&
-    !NOISE_URL_HINT.test(targetUrl)
+    !NOISE_URL_HINT.test(targetUrl) &&
+    !/[?&]s=|\/matches-today\/?$/i.test(targetUrl)
   ) {
     results.push({
       proveedorId: providerMeta.id,

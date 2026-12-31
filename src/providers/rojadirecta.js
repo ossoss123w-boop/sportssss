@@ -11,6 +11,7 @@ const provider = {
   },
   async buscar(evento, options = {}) {
     return resolverFuente(evento, this, [
+      "https://rojadirectame.com/",
       "https://rojadirectatv.icu/",
       "https://tvrojadirecta.me/",
     ], options);

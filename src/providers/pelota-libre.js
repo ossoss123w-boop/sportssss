@@ -105,7 +105,7 @@ const provider = {
     return resolverFuente(
       evento,
       this,
-      ["https://pelotalibretotal.org/", "https://pelotalibretv.nl/", "https://depelotas.site/"],
+      ["https://pelotalibretotal.org/", "https://pelotalibremas.org/", "https://depelotas.site/"],
       options
     );
   },

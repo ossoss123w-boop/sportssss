@@ -12,6 +12,7 @@ const provider = {
   async buscar(evento, options = {}) {
     return resolverFuente(evento, this, [
       this.origen,
+      "https://totallsportek.com/",
       "https://total-sportek.cfd/",
     ], options);
   },

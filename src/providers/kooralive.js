@@ -14,7 +14,8 @@ const provider = {
     const q = [evento.local, evento.visitante].filter(Boolean).join(" ");
     return resolverFuente(evento, this, [
       "https://yallalive.st/today-matches/",
-      "https://koora-live.tv/",
+      "https://koratn.net/",
+      "https://yalmaa.asia/",
       "https://nkorat.net/matches-today/",
       "https://yalla3.club/matches-today/",
       "https://29.pinkshooters.com/",

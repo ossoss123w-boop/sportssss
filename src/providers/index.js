@@ -283,11 +283,16 @@ export async function buscarFuentesEvento(evento, options = {}) {
   const fuentes = [];
   const vistas = new Set();
 
+  const NON_PLAYABLE_URL_RE =
+    /(?:^$|^about:blank$|facebook\.com\/sharer|twitter\.com\/intent|t\.me\/share|whatsapp\.com|[?&]s=|\/matches-today\/?$)/i;
+
   const appendBatchResults = (items = []) => {
     let added = false;
     for (const f of items) {
+      const targetUrl = String(f?.rawUrl || f?.url || "").trim();
+      if (!targetUrl || NON_PLAYABLE_URL_RE.test(targetUrl)) continue;
       // Deduplicación estricta por URL normalizada preservando respaldos de la misma calidad
-      const clave = normalizeDedupeUrl(f.rawUrl || f.url);
+      const clave = normalizeDedupeUrl(targetUrl);
       if (clave && !vistas.has(clave)) {
         vistas.add(clave);
         fuentes.push({

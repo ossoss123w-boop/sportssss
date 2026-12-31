@@ -36,6 +36,7 @@ const provider = {
     return resolverFuente(evento, this, [
       sportUrl,
       this.origen,
+      "https://streamingfree.tv/",
       "https://gostreameast.one/",
       "https://streameastcoast.com/",
     ], options);
