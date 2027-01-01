@@ -1,14 +1,16 @@
 import { resolverFuente } from "./_extractor.js";
 
 const SPORT_PATHS = {
-  Futbol: "/sport/football",
-  Rugby: "/sport/rugby",
-  Tenis: "/sport/tennis",
-  Golf: "/sport/golf",
-  NFL: "/sport/american-football",
-  Baloncesto: "/sport/basketball",
-  Motor: "/sport/motorsports",
-  MMA: "/sport/mma",
+  Futbol: "/football-sports-stream",
+  Rugby: "/rugby-sports-stream",
+  Tenis: "/tennis-sports-stream",
+  Golf: "/golf-sports-stream",
+  NFL: "/american-football-sports-stream",
+  Baloncesto: "/basketball-sports-stream",
+  Motor: "/formula-1-sports-stream",
+  MMA: "/mma-sports-stream",
+  Cricket: "/cricket-sports-stream",
+  Ciclismo: "/cycling-sports-stream",
 };
 
 const provider = {
@@ -30,15 +32,19 @@ const provider = {
   idiomaDefault: "EN",
   buildSearchHurl(_, evento) {
     const path = evento?.deporte ? SPORT_PATHS[evento.deporte] : "";
-    return path ? `https://liveleagues.st${path}` : "https://liveleagues.st/";
+    return path ? `https://liveleagues.st${path}` : "https://liveleagues.st/football-sports-stream";
   },
   async buscar(evento, options = {}) {
     const sportUrl = this.buildSearchHurl("", evento);
-    return resolverFuente(evento, this, [
-      sportUrl,
-      this.origen,
-      "https://vipleague.li/",
-    ], options);
+    const urls =
+      evento?.deporte === "MMA"
+        ? [
+            sportUrl,
+            "https://liveleagues.st/boxing-sports-stream",
+            "https://liveleagues.st/fighting-sports-stream",
+          ]
+        : [sportUrl, this.origen, "https://vipleague.li/"];
+    return resolverFuente(evento, this, urls, options);
   },
 };
 

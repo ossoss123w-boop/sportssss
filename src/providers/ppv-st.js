@@ -15,6 +15,7 @@ const CATEGORY_MAP = {
   "american football": "NFL",
   mma: "MMA",
   boxing: "MMA",
+  wrestling: "MMA",
   "combat sports": "MMA",
   ufc: "MMA",
   motorsports: "Motor",

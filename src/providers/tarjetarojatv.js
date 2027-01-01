@@ -8,7 +8,8 @@ import {
 import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
 const TARJETA_API = "https://tarjetarojatv.bid/agendarojatx.json";
-const TARJETA_API_FALLBACK = "https://www.tarjetarojatv.uk/agendarojatx.json";
+const TARJETA_API_FALLBACK = "https://www.tarjetarojatv.center/agendarojatx.json";
+const TARJETA_API_UK = "https://www.tarjetarojatv.uk/agendarojatx.json";
 
 function decodeTarjetaEmbed(embedIframe = "") {
   const m = String(embedIframe).match(/[?&]r=([^&]+)/);
@@ -36,15 +37,20 @@ const provider = {
     const { signal = null, onRejectedHost = null } = options;
     try {
       let resp = await fetchWithTimeout(buildProxyUrl(TARJETA_API, this.origen), {}, 3500, signal);
-      if (!resp.ok && !signal?.aborted) {
-        resp = await fetchWithTimeout(buildProxyUrl(TARJETA_API_FALLBACK, "https://www.tarjetarojatv.uk"), {}, 3000, signal);
+      let json = resp.ok ? await resp.json().catch(() => null) : null;
+      if ((!json || !Array.isArray(json.data) || json.data.length === 0) && !signal?.aborted) {
+        resp = await fetchWithTimeout(buildProxyUrl(TARJETA_API_FALLBACK, "https://www.tarjetarojatv.center"), {}, 3000, signal);
+        if (resp.ok) json = await resp.json().catch(() => null);
+      }
+      if ((!json || !Array.isArray(json.data) || json.data.length === 0) && !signal?.aborted) {
+        resp = await fetchWithTimeout(buildProxyUrl(TARJETA_API_UK, "https://www.tarjetarojatv.uk"), {}, 3000, signal);
+        if (resp.ok) json = await resp.json().catch(() => null);
       }
       if (resp.status === 403) {
         const blocked = await inspectProxyForbidden(resp, TARJETA_API, "proxy");
         if (blocked?.rejectedHost) onRejectedHost?.(blocked);
-      } else if (resp.ok) {
-        const json = await resp.json();
-        const items = Array.isArray(json?.data) ? json.data : [];
+      } else if (json && Array.isArray(json.data)) {
+        const items = json.data;
         if (items.length > 0) {
           const ranked = items
             .map((item) => {
@@ -103,6 +109,7 @@ const provider = {
       this,
       [
         "https://www.tarjetarojatv.center/",
+        "https://rojadirectavivo.com/",
         "https://www.tarjetarojatv.uk/",
         "https://tarjetaroja.info/",
         "https://www.tarjetarojatv.gold/",

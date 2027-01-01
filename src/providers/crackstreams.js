@@ -30,7 +30,19 @@ const provider = {
   },
   async buscar(evento, options = {}) {
     const sportUrl = this.buildSearchHurl("", evento);
-    return resolverFuente(evento, this, [sportUrl, this.origen], options);
+    const extra =
+      evento?.deporte === "MMA"
+        ? [
+            "https://olympicstreams.io/mmastreams",
+            "https://olympicstreams.io/boxingstream",
+            "https://crackstreams.io/boxing-streams44",
+          ]
+        : evento?.deporte === "Futbol"
+        ? ["https://olympicstreams.io/soccerstreams", this.origen]
+        : evento?.deporte === "Baloncesto"
+        ? ["https://olympicstreams.io/nbastreams", this.origen]
+        : [this.origen];
+    return resolverFuente(evento, this, [sportUrl, ...extra], options);
   },
 };
 

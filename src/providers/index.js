@@ -284,7 +284,7 @@ export async function buscarFuentesEvento(evento, options = {}) {
   const vistas = new Set();
 
   const NON_PLAYABLE_URL_RE =
-    /(?:^$|^about:blank$|facebook\.com\/sharer|twitter\.com\/intent|t\.me\/share|whatsapp\.com|[?&]s=|\/matches-today\/?$)/i;
+    /(?:^$|^about:blank$|facebook\.com\/sharer|twitter\.com\/intent|t\.me\/share|whatsapp\.com|mksport\.ink|[?&]s=|\/matches-today\/?$)/i;
 
   const appendBatchResults = (items = []) => {
     let added = false;

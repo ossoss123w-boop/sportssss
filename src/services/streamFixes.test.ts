@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreStrictEventMatch } from "../providers/_extractor.js";
+import {
+  extractEmbedSourcesFromHtml,
+  findMatchingEventLinks,
+  scoreStrictEventMatch,
+} from "../providers/_extractor.js";
 import { decodeStreamxPlaybackUrl, isWrongBeinChannelUrl } from "./tvChannels.js";
 import { rewriteEmbedHtml } from "../../server/proxy-core.js";
 
@@ -60,6 +64,42 @@ test("isWrongBeinChannelUrl rejects mismatched beIN channel numbers", () => {
 
   const bein1 = { id: "tv-bein-hd1-ar" };
   assert.equal(isWrongBeinChannelUrl("https://cp11.adabmedia.com/hls2/bein1.m3u8", bein1), false);
+  assert.equal(isWrongBeinChannelUrl("https://27day.publicvm.com/splayer/Live1.php", bein1), false);
+  assert.equal(isWrongBeinChannelUrl("https://27day.publicvm.com/splayer/Live2.php", bein1), true);
+});
+
+test("findMatchingEventLinks decodes UTF-8 percent-encoded Arabic URL slugs", () => {
+  const slug = encodeURIComponent("الخلود-ضد-الحزم");
+  const html = `
+    <a href="/matches/${slug}">Link</a>
+    <a href="/matches/other-game">Other</a>
+  `;
+  const links = findMatchingEventLinks(html, "https://yallakhaleej.online/", {
+    local: "Al Kholood",
+    visitante: "Al Hazem",
+    deporte: "Futbol",
+  });
+  assert.equal(links.length, 1);
+  assert.ok(links[0].startsWith("https://yallakhaleej.online/matches/"));
+});
+
+test("extractEmbedSourcesFromHtml extracts iframe tags, JS .src, and JSON iframe entries while filtering spam", () => {
+  const html = `
+    <iframe id="streamIframe" src="https://trengdft.st/embed/abc"></iframe>
+    <iframe src="https://mksport.ink/go.php"></iframe>
+    <script>
+      var f = document.createElement('iframe');
+      f.src = "https://streamer.st/ch1";
+      var cfg = {"url":"https://auraplay.cfd/embed/99","type":"iframe"};
+    </script>
+  `;
+  const meta = { id: "test-prov", nombre: "Test", origen: "https://example.com", idiomaDefault: "ES" };
+  const sources = extractEmbedSourcesFromHtml(html, "https://example.com/live", meta);
+  const rawUrls = sources.map((s) => s.rawUrl);
+  assert.ok(rawUrls.includes("https://trengdft.st/embed/abc"));
+  assert.ok(rawUrls.includes("https://streamer.st/ch1"));
+  assert.ok(rawUrls.includes("https://auraplay.cfd/embed/99"));
+  assert.equal(rawUrls.some((u) => u.includes("mksport.ink")), false);
 });
 
 test("rewriteEmbedHtml drops ad iframes without about:blank and neutralizes framebusters", () => {

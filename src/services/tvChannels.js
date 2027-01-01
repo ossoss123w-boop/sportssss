@@ -20,11 +20,15 @@ const BEIN_ARABIC_CHANNELS = [
     idioma: "AR",
     categoria: "beIN Sports Arabia",
     calidad: "1080p",
-    tipo: "hls",
-    forceFullProxy: true,
+    tipo: "bein-tunnel",
+    slug: "bein-sports-hd-1",
     referer: "https://32.shootinggames1.com/",
-    m3u8Url: "https://cp11.adabmedia.com/hls2/bein1.m3u8",
+    omxxUrl: "https://cp11.adabmedia.com/hls2/bein1.m3u8",
+    splayerFallbacks: [
+      "https://27day.publicvm.com/splayer/Live1.php",
+    ],
     daddyId: "91",
+    extraDaddyIds: ["578"],
   },
   ...Array.from({ length: 8 }, (_, idx) => {
     const num = idx + 2;
@@ -180,7 +184,8 @@ const MOROCCO_HOME_CHANNELS = [
     categoria: "Marruecos TV",
     calidad: "1080p",
     tipo: "hls",
-    directPlay: true,
+    forceFullProxy: true,
+    referer: "https://shahid.mbc.net/",
     m3u8Url: "https://shd-amg-fast.edgenextcdn.net/tx001/playlist.m3u8",
   },
   {
@@ -207,6 +212,7 @@ export const TV_CHANNELS_24_7 = [
     streamxSlugs: ["mligacampeones"],
     tvf90Slugs: ["mcampeones"],
     daddyId: "435",
+    extraDaddyIds: ["521", "436", "35"],
   },
   {
     id: "tv-movistar-laliga-es",
@@ -218,6 +224,7 @@ export const TV_CHANNELS_24_7 = [
     streamxSlugs: ["mlaliga"],
     tvf90Slugs: ["mlaliga"],
     daddyId: "84",
+    extraDaddyIds: ["276", "415", "521"],
   },
   {
     id: "tv-dazn-laliga-es",
@@ -229,6 +236,7 @@ export const TV_CHANNELS_24_7 = [
     streamxSlugs: ["daznlaliga"],
     tvf90Slugs: ["daznlaliga"],
     daddyId: "538",
+    extraDaddyIds: ["276", "446", "415"],
   },
   {
     id: "tv-dazn-1-es",
@@ -239,6 +247,7 @@ export const TV_CHANNELS_24_7 = [
     tipo: "es-multi",
     tvf90Slugs: ["dazn1"],
     daddyId: "445",
+    extraDaddyIds: ["230", "446", "447", "448"],
   },
   {
     id: "tv-laliga-hypermotion-es",
@@ -268,7 +277,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "LaLiga y Copa del Rey en Español",
     calidad: "1080p",
     tipo: "es-multi",
-    streamxSlugs: ["dsports"],
+    streamxSlugs: ["dsports", "dsportscl", "dsportscol"],
     tvf90Slugs: ["dsports"],
     daddyId: "619",
   },
@@ -311,9 +320,10 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Champions League y LaLiga en Español",
     calidad: "1080p",
     tipo: "es-multi",
-    streamxSlugs: ["espn"],
+    streamxSlugs: ["espnar", "espn"],
     tvf90Slugs: ["espn"],
     daddyId: "149",
+    extraDaddyIds: ["44", "925"],
   },
   {
     id: "tv-espn-2-es",
@@ -322,9 +332,10 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Champions League y Fútbol en Español",
     calidad: "1080p",
     tipo: "es-multi",
-    streamxSlugs: ["espn2"],
+    streamxSlugs: ["espn2ar", "espn2"],
     tvf90Slugs: ["espn2"],
     daddyId: "150",
+    extraDaddyIds: ["45", "926"],
   },
   {
     id: "tv-espn-3-es",
@@ -336,6 +347,7 @@ export const TV_CHANNELS_24_7 = [
     streamxSlugs: ["espn3"],
     tvf90Slugs: ["espn3"],
     daddyId: "798",
+    extraDaddyIds: ["927", "888"],
   },
   {
     id: "tv-espn-premium-es",
@@ -355,9 +367,10 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Champions League en Español",
     calidad: "1080p",
     tipo: "es-multi",
-    streamxSlugs: ["tntsports"],
+    streamxSlugs: ["tntsports", "tntsportschile"],
     tvf90Slugs: ["tntsports"],
     daddyId: "388",
+    extraDaddyIds: ["642", "31"],
   },
   {
     id: "tv-fox-sports-1-es",
@@ -366,9 +379,10 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Champions League en Español",
     calidad: "1080p",
     tipo: "es-multi",
-    streamxSlugs: ["fox1ar"],
+    streamxSlugs: ["fox1ar", "foxsports1mx"],
     tvf90Slugs: ["foxsports"],
     daddyId: "787",
+    extraDaddyIds: ["39"],
   },
   {
     id: "tv-fox-sports-2-es",
@@ -377,9 +391,10 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol Europeo en Español",
     calidad: "1080p",
     tipo: "es-multi",
-    streamxSlugs: ["fox2ar"],
+    streamxSlugs: ["fox2ar", "foxsports2mx"],
     tvf90Slugs: ["foxsports2"],
     daddyId: "788",
+    extraDaddyIds: ["758"],
   },
   {
     id: "tv-dazn-f1-es",
@@ -391,6 +406,7 @@ export const TV_CHANNELS_24_7 = [
     streamxSlugs: ["daznf1"],
     tvf90Slugs: ["daznf1"],
     daddyId: "537",
+    extraDaddyIds: ["60", "274"],
   },
   {
     id: "tv-teledeporte-es",
@@ -427,11 +443,13 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol Internacional",
     calidad: "1080p",
     tipo: "hls",
+    forceFullProxy: true,
     m3u8Url: "https://dc1644a9jazgj.cloudfront.net/beIN_Sports_Xtra_Espanol.m3u8",
     backupM3u8Urls: [
       {
         url: "https://bein-esp-xumo.amagi.tv/playlist.m3u8",
         label: "beIN SPORTS XTRA Español (Xumo FHD)",
+        directPlay: true,
       },
     ],
   },
@@ -453,6 +471,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol FIFA",
     calidad: "720p",
     tipo: "hls",
+    forceFullProxy: true,
     m3u8Url:
       "https://d63fabad.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWVzX0ZJRkFQbHVzU3BhbmlzaF9ITFM/playlist.m3u8",
   },
@@ -463,6 +482,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Fútbol FIFA",
     calidad: "720p",
     tipo: "hls",
+    forceFullProxy: true,
     m3u8Url:
       "https://6c849fb3.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/TEctbXhfRklGQVBsdXNTcGFuaXNoLTFfSExT/playlist.m3u8",
   },
@@ -605,6 +625,7 @@ export const TV_CHANNELS_24_7 = [
     forceFullProxy: true,
     m3u8Url: "https://ranapkz.site/RANAPKX73/MAXCDN9/play.php?id=1313540",
     daddyId: "90",
+    extraDaddyIds: ["61", "425", "100"],
   },
   {
     id: "tv-pfl-mma-en",
@@ -614,6 +635,8 @@ export const TV_CHANNELS_24_7 = [
     calidad: "1080p",
     tipo: "hls",
     m3u8Url: "https://jmp2.uk/plu-64f6180130ab3300083d896b.m3u8",
+    daddyId: "757",
+    extraDaddyIds: ["997", "89"],
   },
   {
     id: "tv-mmatv-en",
@@ -623,6 +646,8 @@ export const TV_CHANNELS_24_7 = [
     calidad: "1080p",
     tipo: "hls",
     m3u8Url: "https://streams2.sofast.tv/vglive-sk-462904/playlist.m3u8",
+    daddyId: "757",
+    extraDaddyIds: ["997"],
   },
   {
     id: "tv-fightbox-en",
@@ -632,6 +657,15 @@ export const TV_CHANNELS_24_7 = [
     calidad: "1080p",
     tipo: "hls",
     m3u8Url: "https://nosignal1.antenaplay.ro/hls/fightbox-hd/index.m3u8",
+    backupM3u8Urls: [
+      {
+        url: "https://webtvstream.bhtelecom.ba/fightbox.m3u8",
+        label: "FightBox HD (Respaldo Europeo)",
+        directPlay: true,
+      },
+    ],
+    daddyId: "757",
+    extraDaddyIds: ["997", "89", "31"],
   },
   {
     id: "tv-swerve-combat-en",
@@ -642,6 +676,8 @@ export const TV_CHANNELS_24_7 = [
     tipo: "hls",
     forceFullProxy: true,
     m3u8Url: "https://linear-253.frequency.stream/mt/roku/253/hls/master/playlist.m3u8",
+    daddyId: "757",
+    extraDaddyIds: ["376"],
   },
   {
     id: "tv-glory-kickboxing-en",
@@ -653,6 +689,8 @@ export const TV_CHANNELS_24_7 = [
     forceFullProxy: true,
     m3u8Url:
       "https://6f972d29.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWV1X0dsb3J5S2lja2JveGluZ19ITFM/playlist.m3u8",
+    daddyId: "997",
+    extraDaddyIds: ["757"],
   },
   {
     id: "tv-dazn-combat-en",
@@ -662,6 +700,8 @@ export const TV_CHANNELS_24_7 = [
     calidad: "720p",
     tipo: "hls",
     m3u8Url: "https://jmp2.uk/plu-64d626ac9b414d000820e2fc.m3u8",
+    daddyId: "31",
+    extraDaddyIds: ["32", "757"],
   },
   {
     id: "tv-bellator-en",
@@ -671,6 +711,8 @@ export const TV_CHANNELS_24_7 = [
     calidad: "720p",
     tipo: "hls",
     m3u8Url: "https://jmp2.uk/plu-5ebc8688f3697d00072f7cf8.m3u8",
+    daddyId: "757",
+    extraDaddyIds: ["89"],
   },
   {
     id: "tv-persiana-fight-en",
@@ -680,6 +722,8 @@ export const TV_CHANNELS_24_7 = [
     calidad: "720p",
     tipo: "hls",
     m3u8Url: "https://fighthls.persiana.live/hls/stream.m3u8",
+    daddyId: "376",
+    extraDaddyIds: ["757"],
   },
   {
     id: "tv-tvs-boxing-en",
@@ -689,6 +733,8 @@ export const TV_CHANNELS_24_7 = [
     calidad: "720p",
     tipo: "hls",
     m3u8Url: "https://rpn.bozztv.com/gusa/gusa-tvsboxing/index.m3u8",
+    daddyId: "31",
+    extraDaddyIds: ["757"],
   },
   {
     id: "tv-tennis-channel-en",
@@ -699,6 +745,8 @@ export const TV_CHANNELS_24_7 = [
     tipo: "hls",
     m3u8Url:
       "https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg01444-tennischannelth-tennischannelnl-samsungnl/playlist.m3u8",
+    daddyId: "40",
+    extraDaddyIds: ["46", "576"],
   },
   {
     id: "tv-pga-tour-en",
@@ -707,7 +755,10 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Golf",
     calidad: "1080p",
     tipo: "hls",
+    forceFullProxy: true,
     m3u8Url: "https://d11k1mnrgfposz.cloudfront.net/playlist.m3u8",
+    daddyId: "318",
+    extraDaddyIds: ["70", "422"],
   },
   {
     id: "tv-talksport-en",
@@ -716,6 +767,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Premier League & News",
     calidad: "1080p",
     tipo: "hls",
+    forceFullProxy: true,
     m3u8Url:
       "https://af7a8b4e.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/TEctZ2JfdGFsa1NQT1JUX0hMUw/playlist.m3u8",
   },
@@ -727,8 +779,15 @@ export const TV_CHANNELS_24_7 = [
     calidad: "1080p",
     tipo: "hls",
     m3u8Url: "https://d36r8jifhgsk5j.cloudfront.net/Willow_TV1080p.m3u8",
+    backupM3u8Urls: [
+      {
+        url: "https://streams2.sofast.tv/ptnr-yupptv/title-cricketgold/v1/master/611d79b11b77e2f571934fd80ca1413453772ac7/b2048bb8-1686-4432-aa50-647245383e0c/manifest.m3u8",
+        label: "Cricket Gold FHD (Respaldo 1080p)",
+        directPlay: true,
+      },
+    ],
     daddyId: "346",
-    extraDaddyIds: ["598"],
+    extraDaddyIds: ["598", "370", "369"],
   },
   {
     id: "tv-espn-ocho-en",
@@ -737,6 +796,7 @@ export const TV_CHANNELS_24_7 = [
     categoria: "Live Sports",
     calidad: "1080p",
     tipo: "hls",
+    forceFullProxy: true,
     m3u8Url: "https://d3b6q2ou5kp8ke.cloudfront.net/ESPNTheOcho.m3u8",
   },
 ];
@@ -809,7 +869,7 @@ function getExpectedBeinNumber(canal) {
 
 export function isWrongBeinChannelUrl(rawUrl, canal) {
   const expected = getExpectedBeinNumber(canal);
-  if (!expected || expected <= 1 || !rawUrl) return false;
+  if (!expected || !rawUrl) return false;
   const s = String(rawUrl);
   const liveMatch = s.match(/\/Live(\d+)\.php/i);
   if (liveMatch && Number(liveMatch[1]) !== expected) return true;
@@ -1149,25 +1209,26 @@ async function resolveBeinTunnel(canal, options = {}) {
   };
 
   // Paso 0: Sondeo en paralelo de flujos HTML5 directos si el canal define omxxUrl
-  const probeOmxx = (rawUrl, labelTag) =>
-    rawUrl && !signal?.aborted
-      ? probeHlsSource(
-          {
-            proveedorId: `${canal.id}-${labelTag}`,
-            proveedor: `beIN · ${labelTag}`,
-            canal: `${canal.nombre} · ${labelTag}`,
-            tipo: "hls",
-            url: `${buildHlsUrl(rawUrl, rawUrl)}&full=1`,
-            rawUrl,
-            referer: rawUrl,
-            forceFullProxy: true,
-            calidad: labelTag.includes("FHD") ? "1080p" : "720p",
-            idioma,
-            exacto: true,
-          },
-          { signal, onRejectedHost }
-        )
-      : Promise.resolve(null);
+  const probeOmxx = (rawUrl, labelTag) => {
+    if (!rawUrl || signal?.aborted) return Promise.resolve(null);
+    const omxxRef = canal.referer || rawUrl;
+    return probeHlsSource(
+      {
+        proveedorId: `${canal.id}-${labelTag}`,
+        proveedor: `beIN · ${labelTag}`,
+        canal: `${canal.nombre} · ${labelTag}`,
+        tipo: "hls",
+        url: `${buildHlsUrl(rawUrl, omxxRef)}&full=1`,
+        rawUrl,
+        referer: omxxRef,
+        forceFullProxy: true,
+        calidad: labelTag.includes("FHD") ? "1080p" : "720p",
+        idioma,
+        exacto: true,
+      },
+      { signal, onRejectedHost }
+    );
+  };
 
   const omxxFhdPromise = probeOmxx(canal.omxxUrl, "HTML5 FHD");
   const omxxHdPromise = probeOmxx(canal.omxxBackupUrl, "HTML5 HD Respaldo");
@@ -1409,11 +1470,20 @@ async function resolveSpanishMulti(canal, options = {}) {
     }
   };
 
-  const daddyPromise = resolveDaddyBackupSources(
+  const daddyIds = [
     canal.daddyId,
-    canal.nombre,
-    idioma,
-    options
+    ...(Array.isArray(canal.extraDaddyIds) ? canal.extraDaddyIds : []),
+  ].filter(Boolean);
+
+  const daddyPromise = Promise.allSettled(
+    daddyIds.map((dId, idx) =>
+      resolveDaddyBackupSources(dId, canal.nombre, idioma, {
+        ...options,
+        suffixOffset: idx * 3,
+      })
+    )
+  ).then((parts) =>
+    parts.flatMap((p) => (p.status === "fulfilled" && Array.isArray(p.value) ? p.value : []))
   );
 
   await runExtractorsOnce();

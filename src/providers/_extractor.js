@@ -1,10 +1,10 @@
 import { fetchWithTimeout, inspectProxyForbidden } from "../utils/network.js";
 
 const PLAYER_URL_HINT =
-  /(embed|player|playstream|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max|publicvm\.com|splayer)/i;
+  /(embed|player|playstream|stream|live|channel|watch|hls|m3u8|mp4|cast|tv|cdn|sport|play|video|iframe|daddy|dembed|wigistream|voodc|poscitechs|crack|meth|buff|vip|canal|albaplayer|blogssimo|tvf90|ftlly|shootinggames|footunder|nplayer|tilinhd|taifood|pinkshooters|yalla-max|publicvm\.com|splayer|trengdft\.st|streamer\.st|auraplay\.cfd|futbolenvivo\.cfd|afiyukent\.one|fastvid\.xyz|linkb\.st|sport-s\.st|reportswop\.net|rojadirectavivo\.com|olympicstreams\.io)/i;
 
 const NOISE_URL_HINT =
-  /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org|waterera\.net|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|marksdespitelinear\.com|top-vpn|wyylde|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|disable-devtool)/i;
+  /(doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.com\/plugins|platform\.twitter|instagram\.com\/embed|recaptcha|hcaptcha|cloudflareinsights|adsystem|adserver|popads|propeller|exoclick|juicyads|chatango|disqus|llvpn\.com|tawk\.to|acscdn\.com|waust\.at|czernik\.org|capitalhospitals\.org|waterera\.net|profitableratecpmnetwork\.com|livenswhacked\.com|vbcojhroxkoaf\.online|marksdespitelinear\.com|top-vpn|wyylde|justestslacked|wpnxiswpuyrfn|cogwayskerb|histats\.com|disable-devtool|mksport\.ink|roamersitemise\.com|daffytrainel\.com|geryonlorimer\.click)/i;
 
 const ARABIC_TEAM_ALIASES = {
   "real madrid": ["ريال مدريد", "الريال"],
@@ -89,6 +89,17 @@ const ARABIC_TEAM_ALIASES = {
   orubah: ["العروبة"],
   damac: ["ضمك"],
   neom: ["نيوم"],
+  leeds: ["ليدز"],
+  wolves: ["وولفرهامبتون", "ولفرهامبتون"],
+  wolverhampton: ["وولفرهامبتون", "ولفرهامبتون"],
+  millwall: ["ميلوول"],
+  abha: ["أبها", "ابها"],
+  rayo: ["رايو", "فاليكانو"],
+  vallecano: ["فاليكانو"],
+  forest: ["نوتنغهام", "نوتنجهام"],
+  brentford: ["برينتفورد"],
+  bournemouth: ["بورنموث"],
+  palace: ["كريستال بالاس"],
 };
 
 const STOP_TOKENS = new Set([
@@ -236,12 +247,12 @@ export function extractEmbedSourcesFromHtml(
   const results = [];
   const seen = new Set();
 
-  const pushCandidate = (rawUrl, contextText = "", forcedType = null) => {
+  const pushCandidate = (rawUrl, contextText = "", forcedType = null, trustEmbed = false) => {
     const abs = normalizeCandidateUrl(rawUrl, pageUrl);
     if (!abs || seen.has(abs) || NOISE_URL_HINT.test(abs)) return;
     const isM3u8 = /\.m3u8(\?|$)/i.test(abs);
     const isDirectVideo = /\.(mp4|webm)(\?|$)/i.test(abs);
-    if (!isM3u8 && !isDirectVideo && !isLikelyPlayerUrl(abs)) return;
+    if (!isM3u8 && !isDirectVideo && !trustEmbed && !isLikelyPlayerUrl(abs)) return;
 
     seen.add(abs);
     const tipo = forcedType || (isM3u8 ? "hls" : isDirectVideo ? "html5" : "iframe");
@@ -317,6 +328,16 @@ export function extractEmbedSourcesFromHtml(
     }
   }
 
+  // Player JSON objects & JS-assigned iframe URLs (e.g. f.src = "https://streamer.st/...", {"url":"...","type":"iframe"})
+  const scriptIframeRegex =
+    /(?:\.src\s*=\s*["'`](https?:\/\/[^"'`\s<>]+)["'`]|"url"\s*:\s*"(https?:\/\/[^"\\\s<>]+)"\s*,\s*"type"\s*:\s*"iframe")/gi;
+  while ((match = scriptIframeRegex.exec(normalizedHtml)) !== null) {
+    const cand = match[1] || match[2];
+    if (cand && !/\.(?:js|css|png|jpg|jpeg|svg|webp|ico|woff2?)(?:\?|$)/i.test(cand)) {
+      pushCandidate(cand, "script iframe", "iframe", true);
+    }
+  }
+
   const tagRegex =
     /<(?:iframe|div|section|a|button|source|video)\b[^>]*(?:src|data-src|data-lazy-src|data-url)\s*=\s*["']([^"']+)["'][^>]*>/gi;
   while ((match = tagRegex.exec(html)) !== null) {
@@ -329,7 +350,7 @@ export function extractEmbedSourcesFromHtml(
       /\.m3u8(\?|$)/i.test(attrVal) ||
       /\.(mp4|webm)(\?|$)/i.test(attrVal)
     ) {
-      pushCandidate(attrVal, fullTag);
+      pushCandidate(attrVal, fullTag, null, isIframeTag);
     }
   }
 
@@ -465,7 +486,15 @@ export function scoreStrictEventMatch(text, evento) {
   return 0;
 }
 
-function findMatchingEventLinks(html, baseUrl, evento) {
+function safeDecodeUri(str = "") {
+  try {
+    return decodeURIComponent(str);
+  } catch {
+    return str;
+  }
+}
+
+export function findMatchingEventLinks(html, baseUrl, evento) {
   const anchorRegex = /<a\b[^>]*href\s*=\s*["']([^"']+)["']([^>]*)>([\s\S]*?)<\/a>/gi;
   const scored = [];
   const seen = new Set();
@@ -477,7 +506,8 @@ function findMatchingEventLinks(html, baseUrl, evento) {
     const attrs = match[2] || "";
     const aria = (attrs.match(/aria-label\s*=\s*["']([^"']+)["']/i) || [])[1] || "";
     const innerText = match[3].replace(/<[^>]+>/g, " ").trim();
-    const label = `${aria} ${innerText} ${href}`.trim();
+    const decodedHref = safeDecodeUri(href);
+    const label = `${aria} ${innerText} ${decodedHref}`.trim();
     const score = scoreStrictEventMatch(label, evento);
     if (score > 0) {
       seen.add(href);
@@ -595,6 +625,11 @@ export async function unwrapUrlToHls(
 
   await walk(targetUrl, referer, 0);
 
+  const isBareCategoryUrl =
+    /(?:\/live-stream\/[^/]+\/v\d+\/?$|\/[a-z-]+-streams?\d*\/?$|\/sports\/[^/]+\/?$|\/sportsurge-[^/]+\/?$|\/(?:mmastreams|boxingstream|soccerstreams|nflstreams|nbastreams|nhlstreams|mlbstreams|fighting-sports-stream|football-sports-stream|mma-sports-stream|boxing-sports-stream|basketball-sports-stream)\/?$)/i.test(
+      targetUrl
+    );
+
   // Nunca perder un embed ya emparejado exactamente (p. ej. si el paso intermedio da 403/timeout),
   // pero nunca devolver páginas de búsqueda o índice genérico sin reproductor.
   if (
@@ -603,6 +638,7 @@ export async function unwrapUrlToHls(
     !signal?.aborted &&
     isCloudflareSafeUrl(targetUrl) &&
     !NOISE_URL_HINT.test(targetUrl) &&
+    !isBareCategoryUrl &&
     !/[?&]s=|\/matches-today\/?$/i.test(targetUrl)
   ) {
     results.push({

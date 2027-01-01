@@ -83,7 +83,7 @@ const provider = {
         }
 
         const resolved = await Promise.allSettled(
-          channels.slice(0, 4).map(async (ch) => {
+          channels.slice(0, 6).map(async (ch) => {
             try {
               const wResp = await fetchWithTimeout(
                 buildProxyUrl(ch.watchUrl, `${origin}/`),
@@ -100,7 +100,11 @@ const provider = {
                 const ifrMatch = wHtml.match(
                   /<iframe[^>]+src\s*=\s*["'](https?:\/\/[^"']+)["']/i
                 );
-                if (ifrMatch && isCloudflareSafeUrl(ifrMatch[1])) {
+                if (
+                  ifrMatch &&
+                  isCloudflareSafeUrl(ifrMatch[1]) &&
+                  !/dembed\.st/i.test(ifrMatch[1])
+                ) {
                   let finalEmbed = ifrMatch[1];
                   let finalRef = ch.watchUrl;
                   if (/dlstreams\.pk|thedaddy\./i.test(finalEmbed)) {
@@ -116,7 +120,11 @@ const provider = {
                         const deepIfr = innerHtml.match(
                           /<iframe[^>]+src\s*=\s*["'](https?:\/\/[^"']+)["']/i
                         );
-                        if (deepIfr && isCloudflareSafeUrl(deepIfr[1])) {
+                        if (
+                          deepIfr &&
+                          isCloudflareSafeUrl(deepIfr[1]) &&
+                          !/dembed\.st/i.test(deepIfr[1])
+                        ) {
                           finalRef = finalEmbed;
                           finalEmbed = deepIfr[1];
                         }
@@ -138,7 +146,7 @@ const provider = {
             return {
               canal: ch.label,
               url: `${origin}/stream/stream-${ch.id}.php`,
-              referer: `${origin}/`,
+              referer: ch.watchUrl || `${origin}/`,
             };
           })
         );
@@ -168,7 +176,7 @@ const provider = {
       }
     }
 
-    if (out.length > 0) return out.slice(0, 6);
+    if (out.length > 0) return out.slice(0, 8);
 
     return resolverFuente(evento, this, ["https://thedaddy.pk/"], {
       signal,
